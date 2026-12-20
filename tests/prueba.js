@@ -13,7 +13,7 @@ const srv = http.createServer((q, r) => {
 let ok = 0; const fallos = [];
 const eq = (n, a, b) => { if (JSON.stringify(a) === JSON.stringify(b)) ok++; else fallos.push(`${n}: esperado ${JSON.stringify(b)}, salió ${JSON.stringify(a)}`); };
 const cierto = (n, v, info) => { if (v) ok++; else fallos.push(n + (info !== undefined ? " · " + JSON.stringify(info) : "")); };
-const FOTO = path.join(__dirname, "foto-prueba.jpg");
+const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirname, "foto-textura.jpg");
 
 (async () => {
   try { cp.execFileSync("node", [path.join(ROOT, "herramientas/sellar.js"), "--comprobar"], { stdio: "pipe" }); ok++; } catch (e) { fallos.push("sellado: " + String(e.stderr || e.message)); }
@@ -22,7 +22,7 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg");
   const args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"];
   const br = await chromium.launch({ executablePath: process.env.CHROME || undefined, args });
   const nuevo = async (o = {}, b = br) => {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, locale: "es-ES", permissions: b === br ? ["camera"] : [], ...o });
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, locale: "es-ES", permissions: b === br ? ["camera"] : [], acceptDownloads: true, ...o });
     const pg = await ctx.newPage(), errs = [];
     pg.on("pageerror", e => errs.push(e.message)); pg.on("console", m => { if (m.type() === "error" && !/favicon|404/.test(m.text())) errs.push(m.text()); });
     return { ctx, pg, errs };
@@ -34,103 +34,158 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg");
     eq("axe " + nombre, r, []);
   };
   const pequenos = pg => pg.evaluate(() => [...document.querySelectorAll("button,a.btn,input[type=range],[role=application]")].filter(e => e.offsetParent !== null || getComputedStyle(e).position === "fixed").map(e => { const r = e.getBoundingClientRect(); return { id: e.id || e.textContent.trim().slice(0, 20), w: Math.round(r.width), h: Math.round(r.height) }; }).filter(o => o.w > 0 && (o.w < 44 || o.h < 44)));
-  const sale = pg => pg.evaluate(() => [...document.querySelectorAll("body *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest(".c-herr"); }).map(e => e.id || e.className || e.tagName).slice(0, 5));
+  const sale = pg => pg.evaluate(() => [...document.querySelectorAll("body *")].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1; }).map(e => e.id || e.className || e.tagName).slice(0, 5));
   const capa = pg => pg.evaluate(() => { if (!CAPA) return null; const d = CAPA.getContext("2d").getImageData(0, 0, CAPA.width, CAPA.height).data; let n = 0, t = 0; for (let i = 3; i < d.length; i += 16) { t++; if (d[i] > 60) n++; } return n / t; });
+  // Espera a que se rehaga la capa (se calcula en segundo plano)
+  const nCapa = pg => pg.evaluate(() => CAPA_N);
+  const esperaCapa = async (pg, antes) => pg.waitForFunction(n => CAPA_N > n && !!CAPA, antes, { timeout: 15000 });
+  const toca = async (pg, sel) => { const n = await nCapa(pg); await pg.click(sel); await esperaCapa(pg, n); };
+  const tr = pg => pg.evaluate(() => Object.assign({}, A.tr));
+  const caja = pg => pg.evaluate(() => { const t = A.tr, k = fit() * t.s, c = Math.abs(Math.cos(t.r)), s = Math.abs(Math.sin(t.r)), w = (BASE.width * c + BASE.height * s) * k, h = (BASE.width * s + BASE.height * c) * k; return { x0: W / 2 + t.x - w / 2, y0: H / 2 + t.y - h / 2, x1: W / 2 + t.x + w / 2, y1: H / 2 + t.y + h / 2, k }; });
 
-  // 1 · Portada: sin errores, accesible en claro y oscuro, con Ajustes abierto, y nada se sale con letra «Muy grande»
+  // 1 · Portada: sin errores, accesible en claro y oscuro, con Ajustes abierto; la letra de los botones crece
   { const { ctx, pg, errs } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-foto");
     cierto("1 sin errores", errs.length === 0, errs);
     cierto("1 título", /Calco/.test(await pg.locator("h1").innerText()));
-    cierto("1 tres pasos", await pg.locator("main .steps-list li").count() === 4);
+    eq("1 cuatro pasos", await pg.locator("main .steps-list li").count(), 4);
     eq("1 botones de 44 px", await pequenos(pg), []);
+    const letra = () => pg.evaluate(() => { const c = getComputedStyle(document.querySelector("#p-ejemplo")); return [c.fontSize, c.fontWeight]; });
+    eq("1 letra de los botones (15,2 px seminegrita)", await letra(), ["15.2px", "600"]);
     await axe(pg, "portada claro");
     await pg.click("#p-ajustes"); await pg.waitForSelector("#sheet .sheet");
     eq("1 Ajustes en orden", await pg.locator("#sheet .set h2").allInnerTexts(), ["Apariencia", "Instalar en el móvil", "Acerca de", "Aviso", "Versión", "Datos"]);
     await pg.click('[data-theme-set="dark"]');
     eq("1 tema oscuro", await pg.evaluate(() => document.documentElement.dataset.theme), "dark");
     await axe(pg, "ajustes oscuro");
-    await pg.click('[data-fsz="1.3"]'); await pg.keyboard.press("Escape");
+    await pg.click('[data-fsz="1.3"]');
+    await pg.goBack(); await pg.waitForTimeout(200);
+    cierto("1 «atrás» cierra Ajustes", await pg.locator("#sheet").isHidden());
+    eq("1 con «Muy grande» la letra de los botones crece", await letra(), ["19.76px", "600"]);
     eq("1 con «Muy grande» nada se sale", await sale(pg), []);
     await axe(pg, "portada oscuro");
     await ctx.close(); }
 
-  // 2 · Ejemplo: se abre la pantalla de calcar con la cámara; modos, panel y accesibilidad
+  // 2 · Ejemplo: pantalla de calcar con la cámara; modos, mandos, ayudas a la vista y accesibilidad
   { const { ctx, pg, errs } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-ejemplo");
-    await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])");
+    await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])"); await esperaCapa(pg, 0);
     await pg.waitForFunction(() => document.querySelector("#cam").videoWidth > 0, null, { timeout: 8000 });
     cierto("2 cámara encendida", !(await pg.locator("#calco").getAttribute("class") || "").includes("sin-cam"));
+    cierto("2 trabajador en segundo plano", await pg.evaluate(() => !!OBR));
     eq("2 la portada no se ve", await pg.locator("#app").isVisible(), false);
     const alto = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().height);
     cierto("2 los controles no pasan de un tercio de la pantalla", alto <= 844 / 3 + 1, alto);
     eq("2 botones de 44 px", await pequenos(pg), []);
     eq("2 nada se sale por la derecha", await sale(pg), []);
-    const lap = await capa(pg); cierto("2 «A lápiz» dibuja líneas, no todo", lap > 0.005 && lap < 0.45, lap);
-    await pg.click('[data-modo="contorno"]'); await pg.waitForTimeout(150);
-    const con = await capa(pg); cierto("2 «Contornos» dibuja líneas", con > 0.005 && con < 0.35, con);
-    await pg.fill("#c-gro", "5"); await pg.dispatchEvent("#c-gro", "input"); await pg.waitForTimeout(400);
-    const con5 = await capa(pg); cierto("2 más grosor, más línea", con5 > con, [con, con5]);
-    await pg.click('[data-modo="foto"]'); await pg.waitForTimeout(100);
+    const ayudas = await pg.evaluate(() => { const p = document.querySelector("#c-panel").getBoundingClientRect(); return [...document.querySelectorAll(".c-herr button")].map(b => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), dentro: r.left >= 0 && r.right <= innerWidth && r.top >= p.top && r.bottom <= p.bottom + 1 }; }); });
+    eq("2 las diez ayudas, enteras a la vista", ayudas.filter(a => !a.dentro).map(a => a.t), []);
+    eq("2 cuántas ayudas", ayudas.length, 10);
+    const foto = await caja(pg), pan = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().top);
+    cierto("2 la foto cabe por encima de los controles", foto.y1 <= pan + 1 && foto.y0 >= 0, [foto, pan]);
+    const con = await capa(pg); cierto("2 «Contornos» dibuja líneas", con > 0.005 && con < 0.4, con);
+    await toca(pg, '[data-campo="grosor"][data-d="1"]');
+    const con3 = await capa(pg); cierto("2 más grosor, más línea", con3 > con, [con, con3]);
+    eq("2 grosor 3", await pg.locator("#v-grosor").innerText(), "3");
+    await toca(pg, '[data-modo="lapiz"]');
+    const lap = await capa(pg); cierto("2 «A lápiz» dibuja líneas, no todo", lap > 0.005 && lap < 0.5, lap);
+    await toca(pg, '[data-modo="manchas"]');
+    cierto("2 «Manchas» tiene Tonos", await pg.locator("#v-tonos").isVisible());
+    const man = await capa(pg); cierto("2 «Manchas» cubre parte, no todo", man > 0.2 && man < 0.95, man);
+    await toca(pg, '[data-modo="foto"]');
     eq("2 «Foto» la enseña entera", await capa(pg), 1);
-    eq("2 en «Foto» no hay Detalle", await pg.locator("#c-det").count(), 0);
+    eq("2 en «Foto» no hay Detalle", await pg.locator("#v-detalle").count(), 0);
     await pg.fill("#c-op", "80"); await pg.dispatchEvent("#c-op", "input");
-    eq("2 transparencia guardada", await pg.evaluate(() => PREF.op), 80);
-    await pg.click("#c-grid"); eq("2 cuadrícula 3 × 3", await pg.evaluate(() => PREF.grid), 3);
-    cierto("2 el botón dice la cuadrícula", /3 × 3/.test(await pg.locator("#c-grid").innerText()));
-    await pg.click("#c-esp"); eq("2 espejo", await pg.locator("#c-esp").getAttribute("aria-pressed"), "true");
-    await pg.click("#c-parp"); eq("2 parpadeo", await pg.locator("#c-parp").getAttribute("aria-pressed"), "true"); await pg.click("#c-parp");
+    eq("2 opacidad guardada", await pg.evaluate(() => PREF.op), 80);
+    await pg.click('[data-acc="grid"]'); eq("2 cuadrícula 3 × 3", await pg.evaluate(() => PREF.grid), 3);
+    cierto("2 el botón dice la cuadrícula", /3×3/.test(await pg.locator('[data-acc="grid"]').innerText()));
+    await pg.click('[data-acc="espejo"]'); eq("2 espejo", await pg.locator('[data-acc="espejo"]').getAttribute("aria-pressed"), "true");
+    await pg.click('[data-acc="marcas"]'); eq("2 marcas", await pg.locator('[data-acc="marcas"]').getAttribute("aria-pressed"), "true");
+    await pg.click('[data-acc="parp"]'); eq("2 parpadeo", await pg.locator('#c-panel [data-acc="parp"]').getAttribute("aria-pressed"), "true"); await pg.click('#c-panel [data-acc="parp"]');
+    await toca(pg, '[data-modo="contorno"]');
+    eq("2 línea doble de partida", await pg.locator('[data-acc="color"]').getAttribute("aria-label"), "Línea doble");
+    await pg.click('[data-acc="color"]'); eq("2 línea negra", await pg.locator('[data-acc="color"]').getAttribute("aria-label"), "Línea negra");
     await axe(pg, "pantalla de calcar");
-    // Ocultar y mostrar controles
     await pg.click("#c-ocultar"); cierto("2 controles ocultos", await pg.locator("#c-mostrar").isVisible());
     const altoMin = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().height);
     cierto("2 plegado ocupa poco", altoMin < 90, altoMin);
     await pg.click("#c-mostrar"); cierto("2 controles de vuelta", await pg.locator("#c-op").isVisible());
+    // «Atrás» con la ayuda abierta: se cierra la ayuda y se sigue calcando
+    await pg.click("#c-ayuda"); await pg.waitForSelector("#sheet .sheet"); await pg.goBack(); await pg.waitForTimeout(250);
+    eq("2 «atrás» cierra la ayuda y sigue calcando", await pg.evaluate(() => [document.querySelector("#sheet").hidden, enCalco]), [true, true]);
     cierto("2 sin errores", errs.length === 0, errs);
     await pg.click("#c-salir"); await pg.waitForSelector("#p-foto");
     eq("2 al salir se apaga la cámara", await pg.evaluate(() => !!document.querySelector("#cam").srcObject), false);
     await ctx.close(); }
 
-  // 3 · Gestos: arrastrar mueve; bloqueada no se mueve; desbloquear con Intro; flechas del teclado
+  // 3 · Gestos y bloqueo: bloqueada se ve la tira con opacidad, papel y parpadeo; «atrás» no sale
   { const { ctx, pg } = await nuevo(); await pg.goto(URL); await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])");
-    const tr = () => pg.evaluate(() => Object.assign({}, PREF.tr));
-    await pg.mouse.move(195, 400); await pg.mouse.down(); await pg.mouse.move(255, 430, { steps: 5 }); await pg.mouse.up();
-    let t = await tr(); cierto("3 arrastrar mueve la foto", Math.abs(t.x - 60) < 2 && Math.abs(t.y - 30) < 2, t);
-    await pg.mouse.move(195, 400); await pg.mouse.wheel(0, -300); await pg.waitForTimeout(50);
-    cierto("3 la rueda la agranda", (await tr()).s > 1.2);
-    await pg.click("#c-bloq"); cierto("3 bloqueada: sin controles", !(await pg.locator("#c-panel").isVisible()));
-    cierto("3 bloqueada: botón de desbloquear", await pg.locator("#c-desbloq").isVisible());
-    const antes = await tr();
+    const t0 = await tr(pg);
+    await pg.mouse.move(195, 300); await pg.mouse.down(); await pg.mouse.move(255, 330, { steps: 5 }); await pg.mouse.up();
+    let t = await tr(pg); cierto("3 arrastrar mueve la foto", Math.abs(t.x - t0.x - 60) < 2 && Math.abs(t.y - t0.y - 30) < 2, [t0, t]);
+    await pg.mouse.move(195, 300); await pg.mouse.wheel(0, -300); await pg.waitForTimeout(50);
+    cierto("3 la rueda la agranda", (await tr(pg)).s > t.s * 1.2);
+    await pg.click("#c-bloq"); cierto("3 bloqueada: sin panel", !(await pg.locator("#c-panel").isVisible()));
+    cierto("3 bloqueada: tira con opacidad", await pg.locator("#c-op2").isVisible());
+    cierto("3 bloqueada: «Ver papel» y parpadeo", await pg.locator("#c-tira [data-papel]").isVisible() && await pg.locator('#c-tira [data-acc="parp"]').isVisible());
+    await pg.fill("#c-op2", "30"); await pg.dispatchEvent("#c-op2", "input");
+    eq("3 bloqueada se cambia la opacidad", await pg.evaluate(() => PREF.op), 30);
+    eq("3 botones de 44 px bloqueada", await pequenos(pg), []);
+    const antes = await tr(pg);
     await pg.mouse.move(195, 300); await pg.mouse.down(); await pg.mouse.move(100, 200, { steps: 5 }); await pg.mouse.up();
-    eq("3 bloqueada no se mueve", await tr(), antes);
+    eq("3 bloqueada no se mueve", await tr(pg), antes);
+    await pg.goBack(); await pg.waitForTimeout(250);
+    eq("3 bloqueada, «atrás» no sale", await pg.evaluate(() => enCalco), true);
     await pg.click("#c-desbloq"); cierto("3 un toque no desbloquea", await pg.locator("#c-desbloq").isVisible());
     await pg.focus("#c-desbloq"); await pg.keyboard.press("Enter");
     cierto("3 Intro desbloquea", await pg.locator("#c-panel").isVisible());
-    await pg.focus("#lienzo"); const x0 = (await tr()).x; await pg.keyboard.press("ArrowRight");
-    eq("3 flecha mueve 8 px", Math.round((await tr()).x - x0), 8);
-    await pg.click("#c-centrar"); eq("3 centrar", await tr(), { x: 0, y: 0, s: 1, r: 0 });
-    await pg.click("#c-girar"); cierto("3 girar 90°", Math.abs((await tr()).r - Math.PI / 2) < 1e-6);
+    eq("3 la opacidad sigue en el panel", await pg.inputValue("#c-op"), "30");
+    await pg.focus("#lienzo"); const x0 = (await tr(pg)).x; await pg.keyboard.press("ArrowRight");
+    eq("3 flecha mueve 8 px", Math.round((await tr(pg)).x - x0), 8);
+    await pg.click('[data-acc="girar"]'); t = await tr(pg); const cj = await caja(pg), pan = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().top);
+    cierto("3 girar 90°", Math.abs(t.r - Math.PI / 2) < 1e-6, t);
+    cierto("3 girada, cabe en el hueco libre", cj.x0 >= -1 && cj.x1 <= 391 && cj.y1 <= pan + 1, [cj, pan]);
+    await pg.click('[data-acc="centrar"]'); eq("3 centrar quita el giro", (await tr(pg)).r, 0);
     await ctx.close(); }
 
-  // 4 · Foto propia: se abre, se guarda y al volver se puede seguir con ella, en el mismo sitio
+  // 4 · Fotos propias: cada una con su sitio; el ejemplo no lo pisa; lista, borrar y cambiar de foto
   { const { ctx, pg, errs } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-foto");
     await pg.setInputFiles("#p-file", FOTO); await pg.waitForSelector("#calco:not([hidden])");
-    eq("4 nombre de la foto", await pg.evaluate(() => NOMBRE), "foto-prueba");
+    eq("4 nombre de la foto", await pg.evaluate(() => A.nombre), "foto-prueba");
     eq("4 tamaño de trabajo", await pg.evaluate(() => [BASE.width, BASE.height]), [1000, 750]);
-    await pg.mouse.move(195, 400); await pg.mouse.down(); await pg.mouse.move(215, 400, { steps: 3 }); await pg.mouse.up();
-    await pg.waitForTimeout(600);
-    await pg.reload(); await pg.waitForSelector("#p-ultima", { timeout: 5000 });
-    cierto("4 «Seguir con la última foto»", /foto-prueba/.test(await pg.locator("#p-ultima").innerText()));
-    await pg.click("#p-ultima"); await pg.waitForSelector("#calco:not([hidden])");
-    cierto("4 conserva el sitio de la foto", Math.abs(await pg.evaluate(() => PREF.tr.x) - 20) < 2);
-    // Cambiar de foto desde la pantalla de calcar
-    await pg.setInputFiles("#c-file", FOTO); await pg.waitForTimeout(300);
-    eq("4 otra foto, centrada", await pg.evaluate(() => PREF.tr.x), 0);
-    await pg.click("#c-salir"); await pg.click("#p-ajustes"); await pg.click("#set-borra");
-    cierto("4 borrar la foto guardada", (await pg.locator("#p-ultima").count()) === 0);
-    // Un archivo que no es imagen
+    await pg.mouse.move(195, 300); await pg.mouse.down(); await pg.mouse.move(215, 300, { steps: 3 }); await pg.mouse.up();
+    const sitio = await tr(pg); await pg.waitForTimeout(600);
+    await pg.click("#c-salir"); await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])");
+    await pg.mouse.move(195, 300); await pg.mouse.down(); await pg.mouse.move(100, 250, { steps: 3 }); await pg.mouse.up(); await pg.waitForTimeout(600);
+    await pg.click("#c-salir");
+    await pg.reload(); await pg.waitForSelector(".fotos [data-abre]", { timeout: 5000 });
+    cierto("4 «Tus fotos» con la foto", /foto-prueba/.test(await pg.locator(".fotos").innerText()));
+    await pg.click(".fotos [data-abre]"); await pg.waitForSelector("#calco:not([hidden])");
+    const vuelto = await tr(pg);
+    cierto("4 conserva su sitio aunque se haya movido el ejemplo", Math.abs(vuelto.x - sitio.x) < 1 && Math.abs(vuelto.y - sitio.y) < 1, [sitio, vuelto]);
+    await pg.setInputFiles("#c-file", TEXTURA); await pg.waitForFunction(() => A.nombre === "foto-textura");
+    cierto("4 otra foto, colocada de nuevo", (await tr(pg)).x !== vuelto.x);
+    await pg.click("#c-salir");
+    eq("4 dos fotos en la lista", await pg.locator(".fotos li").count(), 2);
+    await pg.click(".fotos [data-borra] >> nth=0"); await pg.waitForTimeout(200);
+    eq("4 borrar una foto", await pg.locator(".fotos li").count(), 1);
+    await pg.click("#p-ajustes"); await pg.click("#set-borra"); await pg.waitForTimeout(200);
+    eq("4 borrar todas", await pg.locator(".fotos li").count(), 0);
     await pg.keyboard.press("Escape");
     await pg.setInputFiles("#p-file", { name: "nota.txt", mimeType: "text/plain", buffer: Buffer.from("hola") });
     cierto("4 aviso si no es imagen", /no es una imagen/.test(await pg.locator("#toast").innerText()));
     cierto("4 sin errores", errs.length === 0, errs);
+    await ctx.close(); }
+
+  // 4b · Quien venía de la 1.0 conserva su última foto con su sitio y sus ajustes
+  { const { ctx, pg } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-foto");
+    // Las preferencias de la 1.0 se ponen antes de cargar (al salir, la página guarda las suyas)
+    await ctx.addInitScript(() => { if (!sessionStorage.getItem("puesto")) { sessionStorage.setItem("puesto", "1"); localStorage.setItem("calco-pref", JSON.stringify({ op: 40, modo: "lapiz", detalle: 7, grosor: 3, tr: { x: 33, y: -12, s: 1.4, r: 0 } })); } });
+    await pg.evaluate(async () => {
+      const blob = await new Promise(r => { const c = document.createElement("canvas"); c.width = 40; c.height = 30; c.toBlob(r, "image/jpeg"); });
+      await new Promise(r => { const t = indexedDB.open("calco", 1); t.onsuccess = () => { const q = t.result.transaction("fotos", "readwrite").objectStore("fotos").put({ blob, nombre: "vieja", fecha: 1 }, "ultima"); q.onsuccess = r; }; });
+    });
+    await pg.reload(); await pg.waitForSelector(".fotos [data-abre]", { timeout: 5000 });
+    await pg.click(".fotos [data-abre]"); await pg.waitForSelector("#calco:not([hidden])");
+    eq("4b foto de la 1.0, con su sitio y sus ajustes", await pg.evaluate(() => [A.nombre, A.tr.x, A.modo, A.detalle, PREF.op]), ["vieja", 33, "lapiz", 7, 40]);
     await ctx.close(); }
 
   // 5 · Sin permiso de cámara: aviso y seguir sin cámara
@@ -140,21 +195,54 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg");
     cierto("5 explica el permiso", /permiso|cámara/i.test(await pg.locator("#c-aviso").innerText()));
     cierto("5 fondo blanco sin cámara", (await pg.locator("#calco").getAttribute("class")).includes("sin-cam"));
     await axe(pg, "sin cámara");
-    await pg.click("#c-sincam"); cierto("5 se puede seguir", await pg.locator("#c-aviso").isHidden());
+    await pg.click('[data-acc="sincam"]'); cierto("5 se puede seguir", await pg.locator("#c-aviso").isHidden());
     await ctx.close(); await br2.close(); }
 
-  // 6 · Horizontal en el móvil: los controles van a la derecha y dejan la foto a la vista
-  { const { ctx, pg } = await nuevo({ viewport: { width: 844, height: 390 } }); await pg.goto(URL); await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])");
-    const r = await pg.evaluate(() => { const b = document.querySelector("#c-panel").getBoundingClientRect(); return { w: b.width, h: b.height }; });
-    cierto("6 panel a la derecha, como mucho el 45 %", r.w <= 844 * 0.45 + 1, r);
+  // 6 · Horizontal: controles a la derecha, la foto en el hueco libre; al girar la pantalla no cambia de tamaño
+  { const { ctx, pg } = await nuevo(); await pg.goto(URL); await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])");
+    const k0 = (await caja(pg)).k;
+    await pg.setViewportSize({ width: 844, height: 390 }); await pg.waitForTimeout(300);
+    cierto("6 al girar la pantalla, la foto conserva su tamaño", Math.abs((await caja(pg)).k - k0) < 1e-6);
+    await pg.click('[data-acc="centrar"]');
+    const r = await pg.evaluate(() => { const b = document.querySelector("#c-panel").getBoundingClientRect(); return { w: b.width, left: b.left }; });
+    cierto("6 panel a la derecha, como mucho el 40 %", r.w <= 844 * 0.4 + 1, r);
+    const cj = await caja(pg); cierto("6 la foto no queda debajo del panel", cj.x1 <= r.left + 1, [cj, r]);
     eq("6 botones de 44 px", await pequenos(pg), []);
     await ctx.close(); }
 
-  // 7 · Sin conexión: la app abre desde la copia guardada
+  // 7 · Foto con textura (adoquines, hojas y ruido): pocas rayitas en el suelo, líneas en las casas
+  { const { ctx, pg } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-foto");
+    await pg.setInputFiles("#p-file", TEXTURA); await pg.waitForSelector("#calco:not([hidden])"); await esperaCapa(pg, 0);
+    const zonas = await pg.evaluate(() => {
+      const d = RES.alfa, w = RES.w, h = RES.h;
+      const cuenta = (x0, y0, x1, y1) => { let n = 0, t = 0; for (let y = Math.round(y0 * h); y < y1 * h; y += 2) for (let x = Math.round(x0 * w); x < x1 * w; x += 2) { t++; if (d[y * w + x] > 120) n++; } return n / t; };
+      return { cielo: cuenta(0.5, 0, 1, 0.17), suelo: cuenta(0, 0.72, 1, 1), casas: cuenta(0.05, 0.15, 0.45, 0.68) };
+    });
+    cierto("7 el ruido del cielo no deja motas", zonas.cielo < 0.002, zonas);
+    cierto("7 el suelo no se llena de rayitas", zonas.suelo < 0.25, zonas);
+    cierto("7 las casas sí tienen líneas", zonas.casas > 0.03, zonas);
+    // Guardar las líneas (en el ordenador, se descarga)
+    await pg.click('[data-acc="mas"]'); await pg.waitForSelector("#sheet .sheet");
+    await axe(pg, "Más");
+    const [des] = await Promise.all([pg.waitForEvent("download"), pg.click('[data-acc="guardar-img"]')]);
+    eq("7 guardar las líneas", des.suggestedFilename(), "foto-textura - lineas.png");
+    // Recortar con la forma de la hoja
+    await pg.click('[data-acc="mas"]'); await pg.click('[data-acc="recortar"]'); await pg.waitForSelector("#rc");
+    await pg.click('[data-hoja="vertical"]'); const n = await nCapa(pg); await pg.click("#rc-ok"); await esperaCapa(pg, n);
+    const prop = await pg.evaluate(() => BASE.width / BASE.height);
+    cierto("7 recorte vertical, como un A4", Math.abs(prop - 1 / Math.SQRT2) < 0.01, prop);
+    // Por etapas
+    await pg.click('[data-acc="mas"]'); const n2 = await nCapa(pg); await pg.click('[data-acc="etapa-encaje"]'); await esperaCapa(pg, n2);
+    eq("7 etapa «Encaje»", await pg.evaluate(() => [A.modo, A.detalle, A.grosor]), ["contorno", 2, 3]);
+    await ctx.close(); }
+
+  // 8 · Sin conexión: la app abre y calcula las líneas desde la copia guardada
   { const { ctx, pg } = await nuevo(); await pg.goto(URL); await pg.waitForSelector("#p-foto");
     await pg.evaluate(() => navigator.serviceWorker.ready); await pg.reload(); await pg.waitForTimeout(500);
     await ctx.setOffline(true); await pg.reload(); await pg.waitForSelector("#p-foto", { timeout: 6000 });
-    cierto("7 abre sin conexión", await pg.locator("#p-ejemplo").isVisible());
+    cierto("8 abre sin conexión", await pg.locator("#p-ejemplo").isVisible());
+    await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])"); await esperaCapa(pg, 0);
+    await toca(pg, '[data-modo="lapiz"]'); cierto("8 calcula sin conexión", (await capa(pg)) > 0.005);
     await ctx.close(); }
 
   await br.close(); srv.close();

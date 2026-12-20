@@ -1,12 +1,12 @@
 // © 2026 Carlos Moreno Otto. Todos los derechos reservados.
-// Sella la versión por contenido: pone el «?r=<huella>» de app.css, contenido.js y app.js en index.html,
+// Sella la versión por contenido: pone el «?r=<huella>» de app.css, lineas.js y app.js (trabajo.js la recibe de app.js) en index.html,
 // y el nombre de la caché y la lista de archivos en sw.js. Así, cambiar un archivo cambia su dirección y su caché,
 // y ya no hay que acordarse de subir números a mano (solo el de versión).
 //   node herramientas/sellar.js              escribe los cambios
 //   node herramientas/sellar.js --comprobar  no escribe; falla si algo no está sellado (lo usan las pruebas)
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
 const RAIZ = path.join(__dirname, "..");
-const ACTIVOS = ["app.css", "app.js"];
+const ACTIVOS = ["app.css", "lineas.js", "trabajo.js", "app.js"];
 const OTROS = ["manifest.webmanifest", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-152.png", "icon-167.png", "icon-maskable-512.png", "favicon-32.png"];
 const leer = f => fs.readFileSync(path.join(RAIZ, f));
 const huella = bufs => { const h = crypto.createHash("sha1"); bufs.forEach(b => h.update(b)); return h.digest("hex").slice(0, 8); };
@@ -14,7 +14,7 @@ const huella = bufs => { const h = crypto.createHash("sha1"); bufs.forEach(b => 
 function calcula() {
   const r = huella(ACTIVOS.map(leer));
   let html = leer("index.html").toString("utf8");
-  html = html.replace(/(app\.css|app\.js)\?r=[^"']*/g, `$1?r=${r}`);
+  html = html.replace(/(app\.css|lineas\.js|app\.js)\?r=[^"']*/g, `$1?r=${r}`);
   const version = (html.match(/name="app-version" content="([^"]+)"/) || [])[1];
   if (!version) throw new Error("index.html no tiene app-version");
   const cache = `calco-${version}-${huella([Buffer.from(html), ...ACTIVOS.map(leer), ...OTROS.map(leer)])}`;
