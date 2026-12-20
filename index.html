@@ -1,0 +1,64 @@
+<!doctype html>
+<!--
+  Calco · Dibuja una foto mirando la cámara
+  © 2026 Carlos Moreno Otto. Todos los derechos reservados.
+  Prohibida la copia, modificación o distribución total o parcial sin autorización del autor.
+  https://indalo-apps.github.io/calco/
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="app-version" content="1.0">
+<meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1719" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Calco">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="152x152" href="icon-152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="icon-167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<title>Calco · Dibuja una foto mirando la cámara</title>
+<meta name="author" content="Carlos Moreno Otto">
+<meta name="description" content="Pon el móvil sobre el papel: la cámara enseña tu hoja y, encima, la foto medio transparente, en foto, a lápiz o en contornos. Dibújala siguiendo la pantalla. Autor: Carlos Moreno Otto.">
+<meta name="copyright" content="© 2026 Carlos Moreno Otto. Todos los derechos reservados.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="es_ES">
+<meta property="og:site_name" content="Calco">
+<meta property="og:title" content="Calco · Dibuja una foto mirando la cámara">
+<meta property="og:description" content="La foto, a lápiz o en contornos, encima de la cámara para dibujarla en tu papel. Gratis, sin registrarse y sin enviar nada.">
+<meta property="og:url" content="https://indalo-apps.github.io/calco/">
+<meta property="og:image" content="https://indalo-apps.github.io/calco/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Calco: una hoja con el dibujo de una casa y un lápiz, y el título Dibuja una foto mirando la cámara">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="app.css?r=f78e44cd">
+</head>
+<body>
+<div id="barra-act" hidden role="status">Actualizando a la versión nueva…</div>
+<main id="app" tabindex="-1"></main>
+<section id="calco" hidden aria-label="Calcar con la cámara">
+  <video id="cam" playsinline muted autoplay aria-hidden="true"></video>
+  <canvas id="lienzo" tabindex="0" role="application" aria-roledescription="foto para calcar" aria-label="Foto encima de la cámara. Muévela con un dedo; con dos, cambia el tamaño y gírala. Con el teclado: flechas para mover, + y − para el tamaño, [ y ] para girar."></canvas>
+  <div class="c-top">
+    <button class="cbtn" id="c-salir"><span class="ic" aria-hidden="true"></span>Salir</button>
+    <span class="c-esp"></span>
+    <button class="cbtn" id="c-ayuda"><span class="ic" aria-hidden="true"></span>Cómo se coloca</button>
+    <button class="cbtn" id="c-bloq"><span class="ic" aria-hidden="true"></span>Bloquear</button>
+  </div>
+  <div class="c-aviso" id="c-aviso" hidden role="alert"></div>
+  <div class="c-panel" id="c-panel"></div>
+  <button class="cbtn c-desbloq" id="c-desbloq" hidden><span class="anillo" aria-hidden="true"></span><span class="ic" aria-hidden="true"></span><span>Bloqueada · mantén pulsado para desbloquear</span></button>
+  <p class="c-estado" id="c-estado" role="status" aria-live="polite"></p>
+</section>
+<div id="sheet" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js?r=f78e44cd"></script>
+</body>
+</html>
