@@ -4,10 +4,12 @@
 
 App para dibujar del natural con ayuda, como Da Vinci Eye o Camera Lucida: pones el móvil quieto sobre el papel (en un vaso, unos libros o un trípode), eliges una foto y la pantalla enseña la cámara con la foto encima, medio transparente. Dibujas en el papel mirando la pantalla y siguiendo sus líneas. Pensada para urban sketching.
 
-- **La foto encima de la cámara**, con su opacidad. Un dedo la mueve; dos cambian el tamaño y la giran (en el ordenador, rueda y flechas). Se coloca sola en el hueco que dejan los controles. «Bloquear» la deja quieta y deja a mano la opacidad, «Ver papel» y el parpadeo; se desbloquea manteniendo pulsado. Si se gira la pantalla, la foto conserva su tamaño y gira con la imagen de la cámara.
-- **Foto a líneas**: «Foto», «A lápiz», «Contornos» y «Manchas» (2 a 5 tonos planos). Antes de buscar las líneas, la foto se alisa respetando los bordes (filtro bilateral) y después se borran los trozos sueltos, para que la textura (adoquines, hojas, ruido) no llene el dibujo. Los contornos siguen el método de Canny (Sobel, adelgazado y umbral doble). Se calculan en segundo plano (`trabajo.js` con `lineas.js`), guardando los pasos para que cambiar el grosor sea rápido. Línea doble (oscura con borde claro), negra o blanca.
-- **Ayudas, todas a la vista**: «Ver papel», parpadeo, cuadrícula de 3, 4, 6 u 8 casillas, marcas en las esquinas, espejo, color de la línea, girar 90°, centrar, otra foto y «Más»: por etapas (encaje, contornos, detalle y sombras), recortar con la forma de la hoja, elegir cámara y linterna (si el navegador lo permite) y guardar o imprimir las líneas. Zoom si la cámara lo ofrece. Pantalla siempre encendida mientras se calca; si el sistema corta la cámara, se vuelve a encender sola.
-- Las seis últimas fotos se guardan en el móvil (IndexedDB), cada una con su sitio, su modo, sus ajustes y su recorte.
+- **Colocar.** La foto sale encima de la cámara, con su opacidad. Un dedo la mueve; dos cambian el tamaño y la giran (en el ordenador, rueda y flechas). «Esquinas» lleva cada esquina a la de la hoja y corrige la perspectiva (homografía de cuatro puntos; la dibuja el navegador con `matrix3d`). «Tu hoja» recorta con la forma del papel y pone la medida en centímetros. Centrar, girar, espejo, cuadrícula de casillas enteras (o de 1, 2 o 5 cm), marcas y «Deshacer».
+- **Dibujar.** Bloquea la foto y deja a mano las etapas, la opacidad, «Ver papel», el parpadeo, la lupa (amplía a la vez el papel y la foto) y un vídeo acelerado del dibujo. Se desbloquea manteniendo pulsado.
+- **Etapas**: Foto, Encaje, Contornos, Detalle, A lápiz y Sombras; cada una recuerda sus ajustes en cada foto. La foto se alisa respetando los bordes (bilateral); los contornos se buscan con el método de Canny, se adelgazan (Zhang y Suen), se recorren como líneas, se simplifican (Ramer, Douglas y Peucker) y se pintan con las uniones redondeadas. Se calculan en segundo plano (`trabajo.js` con `lineas.js`) y se adelantan las demás etapas. Goma para quitar lo que no se va a dibujar.
+- **Mesa de luz**: sin cámara, con el papel encima de la pantalla.
+- **Guardar**: PNG, SVG (en centímetros si hay medida), imprimir en A4 (a tamaño real si cabe) y vídeo.
+- Las seis últimas fotos, más las fijadas, se guardan en el móvil (IndexedDB), cada una con su nombre, su encaje y sus ajustes. Se puede pegar una imagen copiada.
 
 Se publica con GitHub Pages: https://indalo-apps.github.io/calco/
 
@@ -21,7 +23,7 @@ Para sacar una versión nueva: subir el número en `<meta name="app-version">` (
 npm i playwright axe-core   (una vez)
 node tests/prueba.js
 ```
-Prueba con una cámara falsa: portada y Ajustes (axe en claro y oscuro, letra «Muy grande» que crece también en los botones, «atrás»), la pantalla de calcar (los cuatro modos, mandos − y +, opacidad, ayudas enteras a la vista, panel de un tercio como mucho, botones de 44 px, la foto encima de los controles), gestos, bloqueo con su tira y «atrás» bloqueada, varias fotos con su sitio (el ejemplo no lo pisa), la foto de la 1.0, sin permiso de cámara, horizontal y giro de pantalla, una foto con textura (`foto-textura.jpg`, propia), guardar, recortar, etapas y sin conexión.
+Prueba con una cámara falsa (los apartados 9 y 10 recogen la auditoría de la 2.0: borrado, deshacer, esquinas, lupa, goma, medidas, vídeo y textos enteros en seis tamaños): portada y Ajustes (axe en claro y oscuro, letra «Muy grande» que crece también en los botones, «atrás»), la pantalla de calcar (los cuatro modos, mandos − y +, opacidad, ayudas enteras a la vista, panel de un tercio como mucho, botones de 44 px, la foto encima de los controles), gestos, bloqueo con su tira y «atrás» bloqueada, varias fotos con su sitio (el ejemplo no lo pisa), la foto de la 1.0, sin permiso de cámara, horizontal y giro de pantalla, una foto con textura (`foto-textura.jpg`, propia), guardar, recortar, etapas y sin conexión.
 
 ## Autores
 Carlos Moreno Otto.
@@ -33,4 +35,4 @@ La idea es la de la cámara lúcida (William Hyde Wollaston, 1806). Contornos se
 Todos los derechos reservados. Se permite usar la app publicada con fines personales; no se permite copiar, modificar ni distribuir el código o los contenidos sin autorización del autor. Texto completo en [LICENSE](LICENSE).
 
 ## Aviso
-Calco es una ayuda para dibujar. «A lápiz», «Contornos» y «Manchas» se calculan solos y pueden perder o inventar líneas. La imagen de la cámara no se graba ni se envía; las últimas fotos se guardan solo en el móvil.
+Calco es una ayuda para dibujar. «A lápiz», «Contornos» y «Manchas» se calculan solos y pueden perder o inventar líneas. La imagen de la cámara no se envía y solo se graba, en la memoria del móvil, si se empieza el vídeo; las últimas fotos se guardan solo en el móvil.

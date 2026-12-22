@@ -30,25 +30,28 @@
   function alisa(a, w, h, r, rango, veces) {
     const L = new Float32Array(256); for (let i = 0; i < 256; i++) L[i] = Math.exp(-i * i / (2 * rango * rango));
     const S = new Float32Array(r + 1); for (let k = 0; k <= r; k++) S[k] = Math.exp(-k * k / (2 * (r / 2) * (r / 2)));
+    // Se trabaja sobre filas con el borde repetido, para no comprobar los límites en cada punto
+    const pasada = (ent, sal, n, m, pasoN, pasoM) => {
+      const fila = new Float32Array(n + 2 * r);
+      for (let y = 0; y < m; y++) {
+        const f = y * pasoM;
+        for (let x = 0; x < n; x++) fila[x + r] = ent[f + x * pasoN];
+        for (let k = 0; k < r; k++) { fila[k] = fila[r]; fila[n + r + k] = fila[n + r - 1]; }
+        for (let x = 0; x < n; x++) {
+          const c = fila[x + r]; let s = c, p = 1;
+          for (let k = 1; k <= r; k++) {
+            const q1 = fila[x + r - k], q2 = fila[x + r + k], e1 = q1 - c, e2 = q2 - c, sk = S[k];
+            const w1 = sk * L[(e1 < 0 ? -e1 : e1) | 0], w2 = sk * L[(e2 < 0 ? -e2 : e2) | 0];
+            s += q1 * w1 + q2 * w2; p += w1 + w2;
+          }
+          sal[f + x * pasoN] = s / p;
+        }
+      }
+    };
     let b = a;
     for (let v = 0; v < veces; v++) {
       const t = new Float32Array(w * h), o = new Float32Array(w * h);
-      for (let y = 0; y < h; y++) {
-        const f = y * w;
-        for (let x = 0; x < w; x++) {
-          const c = b[f + x]; let s = 0, p = 0;
-          for (let k = -r; k <= r; k++) { const q = b[f + clamp(x + k, 0, w - 1)], wt = S[k < 0 ? -k : k] * L[Math.min(255, Math.abs(q - c) | 0)]; s += q * wt; p += wt; }
-          t[f + x] = s / p;
-        }
-      }
-      for (let x = 0; x < w; x++) {
-        for (let y = 0; y < h; y++) {
-          const c = t[y * w + x]; let s = 0, p = 0;
-          for (let k = -r; k <= r; k++) { const q = t[clamp(y + k, 0, h - 1) * w + x], wt = S[k < 0 ? -k : k] * L[Math.min(255, Math.abs(q - c) | 0)]; s += q * wt; p += wt; }
-          o[y * w + x] = s / p;
-        }
-      }
-      b = o;
+      pasada(b, t, w, h, 1, w); pasada(t, o, h, w, w, 1); b = o;
     }
     return b;
   }
@@ -116,6 +119,75 @@
     });
   }
 
+  // Adelgaza a un punto de grueso (Zhang y Suen, 1984), para poder recorrer cada línea
+  function adelgaza(E, w, h) {
+    const m = new Uint8Array(w * h); let lista = [];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) if (E[y * w + x]) { m[y * w + x] = 1; lista.push(y * w + x); }
+    for (let cambio = true; cambio;) {
+      cambio = false;
+      for (let f = 0; f < 2; f++) {
+        const quita = [];
+        for (const i of lista) {
+          const a = m[i - w], b = m[i - w + 1], c = m[i + 1], d = m[i + w + 1], e = m[i + w], g = m[i + w - 1], k = m[i - 1], l = m[i - w - 1];
+          const n = a + b + c + d + e + g + k + l; if (n < 2 || n > 6) continue;
+          const t = (!a && b) + (!b && c) + (!c && d) + (!d && e) + (!e && g) + (!g && k) + (!k && l) + (!l && a); if (t !== 1) continue;
+          if (f === 0 ? (a && c && e) || (c && e && k) : (a && c && k) || (a && e && k)) continue;
+          quita.push(i);
+        }
+        if (quita.length) { cambio = true; for (const i of quita) m[i] = 0; lista = lista.filter(i => m[i]); }
+      }
+    }
+    return { m, lista };
+  }
+  // Simplifica una línea (Ramer, Douglas y Peucker): quedan los puntos donde cambia de dirección
+  function simplifica(p, tol) {
+    const n = p.length / 2, deja = new Uint8Array(n), pila = [[0, n - 1]]; deja[0] = deja[n - 1] = 1;
+    while (pila.length) {
+      const [a, b] = pila.pop(); if (b - a < 2) continue;
+      const ax = p[2 * a], ay = p[2 * a + 1], dx = p[2 * b] - ax, dy = p[2 * b + 1] - ay, L = Math.hypot(dx, dy); let mx = 0, q = -1;
+      for (let i = a + 1; i < b; i++) { const ex = p[2 * i] - ax, ey = p[2 * i + 1] - ay, d = L < 1 ? Math.hypot(ex, ey) : Math.abs(ex * dy - ey * dx) / L; if (d > mx) { mx = d; q = i; } }
+      if (mx > tol) { deja[q] = 1; pila.push([a, q], [q, b]); }
+    }
+    const o = []; for (let i = 0; i < n; i++) if (deja[i]) o.push(p[2 * i], p[2 * i + 1]);
+    return o;
+  }
+  // Los contornos como líneas de verdad: se recorren de punta a punta, se enderezan y se quitan las rayitas sueltas
+  function trazos(det) {
+    return memo("t" + det, () => {
+      const { w, h, u } = F, { m, lista } = adelgaza(bordes(det), w, h), visto = new Uint8Array(w * h);
+      const V = [1, w, -1, -w, w + 1, w - 1, -w - 1, -w + 1], DX = [1, 0, -1, 0, 1, -1, -1, 1], DY = [0, 1, 0, -1, 1, 1, -1, -1];
+      const vecinos = i => { let n = 0; for (let k = 0; k < 8; k++) n += m[i + V[k]]; return n; };
+      const cadenas = [];
+      const sigue = (i, sal) => {
+        let dx = 0, dy = 0;
+        for (;;) {
+          let mejor = -1, nota = -9, fin = -1;
+          for (let k = 0; k < 8; k++) { const j = i + V[k]; if (!m[j]) continue; if (visto[j]) { if (sal.length > 6 && vecinos(j) > 2) fin = j; continue; }
+            const s = (DX[k] * dx + DY[k] * dy) / (k > 3 ? 1.414 : 1) + (k < 4 ? 0.1 : 0); if (s > nota) { nota = s; mejor = k; } }
+          if (mejor < 0) { if (fin >= 0) sal.push(fin); return; }
+          i += V[mejor]; visto[i] = 1; sal.push(i); dx = dx * 0.7 + DX[mejor] * 0.3; dy = dy * 0.7 + DY[mejor] * 0.3;
+        }
+      };
+      const empieza = i => { visto[i] = 1; const a = [i]; sigue(i, a); const b = [i]; sigue(i, b); cadenas.push(b.length > 1 ? b.slice(1).reverse().concat(a) : a); };
+      for (const i of lista) if (!visto[i] && vecinos(i) === 1) empieza(i);
+      for (const i of lista) if (!visto[i]) empieza(i);
+      // Densidad de trozos cortos (hojas, adoquines): donde hay muchos juntos, solo se quedan los largos
+      const T = Math.round(40 * u), cw = Math.ceil(w / T), dens = new Uint16Array(cw * Math.ceil(h / T)), info = [];
+      for (const c of cadenas) {
+        let x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0; const p = new Array(c.length * 2);
+        for (let k = 0; k < c.length; k++) { const x = c[k] % w, y = (c[k] - x) / w; p[2 * k] = x; p[2 * k + 1] = y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        const g = Math.hypot(x1 - x0, y1 - y0), q = ((y0 + y1) / 2 / T | 0) * cw + ((x0 + x1) / 2 / T | 0);
+        if (g < 45 * u) dens[q]++; info.push({ p, g, q });
+      }
+      const min = (5 + (10 - det) * 2.6) * u, minD = (12 + (10 - det) * 3.4) * u, pts = [], lon = [];
+      for (const c of info) {
+        if (c.g < (dens[c.q] >= 4 ? minD : min)) continue;
+        const s = simplifica(c.p, 1.15 * u); lon.push(s.length / 2); for (const v of s) pts.push(v);
+      }
+      return { pts: Float32Array.from(pts), lon: Uint32Array.from(lon) };
+    });
+  }
+
   // A lápiz: sobreexposición del gris alisado con su negativo desenfocado; luego se quitan las motas
   function lapiz(det, gro) {
     return memo("l" + det + "-" + gro, () => {
@@ -130,11 +202,12 @@
     });
   }
 
-  // Manchas: la foto en 2 a 5 tonos planos (del más oscuro, 0, al más claro)
+  // Manchas: la foto en 2 a 5 tonos planos (del más oscuro, 0, al más claro). A mitad de tamaño: son formas grandes y tarda la cuarta parte
   function manchas(tonos, suave) {
-    return memo("m" + tonos + "-" + suave, () => {
-      const { G, w, h, u } = F, n = w * h;
-      let B = alisa(G, w, h, Math.max(2, Math.round(2 * u)), 18, 1 + Math.ceil(suave / 2));
+    const w = F.w >> 1 || 1, h = F.h >> 1 || 1, u = F.u / 2, n = w * h;
+    const nivel = memo("m" + tonos + "-" + suave, () => {
+      const M = memo("mitad", () => { const o = new Float32Array(n), G = F.G, W = F.w; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = Math.min(2 * y, F.h - 2) * W + Math.min(2 * x, W - 2); o[y * w + x] = F.w < 2 || F.h < 2 ? G[0] : (G[i] + G[i + 1] + G[i + W] + G[i + W + 1]) / 4; } return o; });
+      let B = alisa(M, w, h, Math.max(2, Math.round(2 * u)), 18, 1 + Math.ceil(suave / 2));
       B = desenfoca(B, w, h, suave * 0.9 * u);
       const hist = new Uint32Array(256); for (let i = 0; i < n; i++) hist[clamp(B[i] | 0, 0, 255)]++;
       const cortes = []; let acum = 0, c = 1;
@@ -143,17 +216,19 @@
       for (let i = 0; i < n; i++) { const v = B[i]; let q = 0; while (q < cortes.length && v > cortes[q]) q++; N[i] = q; }
       return N;
     });
+    return { nivel, tonos, w, h };
   }
 
-  // Lo que pide la página. Devuelve { alfa, halo } para las líneas o { nivel, tonos } para las manchas.
+  // Lo que pide la página: { trazos } para los contornos, { alfa, halo } para el lápiz o { nivel, tonos } para las manchas.
+  // u es la medida de la foto (1 = 800 puntos de lado): el grosor de los contornos se pinta en la página.
   function calcula(o) {
     if (!F) return null;
     const { w, h, u } = F;
-    if (o.modo === "manchas") { const t = clamp(o.tonos | 0, 2, 5); return { nivel: manchas(t, clamp(o.suave | 0, 1, 5)), tonos: t, w, h }; }
+    if (o.modo === "manchas") return manchas(clamp(o.tonos | 0, 2, 5), clamp(o.suave | 0, 1, 5));
     const det = clamp(o.detalle | 0, 1, 10), gro = clamp(o.grosor | 0, 1, 5);
-    const alfa = o.modo === "lapiz" ? lapiz(det, gro) : maximo(bordes(det), w, h, Math.round((gro - 1) * u * 0.8 + (u > 1.4 ? 1 : 0)));
-    const halo = maximo(alfa, w, h, Math.max(1, Math.round(u * 1.1)));
-    return { alfa, halo, w, h };
+    if (o.modo === "contorno") return { trazos: trazos(det), w, h, u };
+    const alfa = lapiz(det, gro);
+    return { alfa, halo: maximo(alfa, w, h, Math.max(1, Math.round(u * 1.1))), w, h };
   }
 
   const API = { pon, calcula, id: () => F && F.id };
