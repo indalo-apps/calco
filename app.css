@@ -206,3 +206,7 @@ body.calcando .toast{bottom:auto;top:calc(70px + var(--safe-t))}
 .of-n input{flex:1;min-width:0;min-height:44px;border-radius:10px;border:1px solid var(--muted);background:var(--card);color:var(--text);font:inherit;padding:8px 12px}
 .of-n #rc-cm{flex:0 1 8.5em}
 .sheet-body h3{margin-top:14px}
+
+/* Mesa de luz bloqueada: solo un botón pequeño arriba, lejos de la mano (3.1) */
+#calco.mesa .c-tira{top:calc(8px + var(--safe-t));bottom:auto;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;padding:0;border:0;background:none}
+#calco.mesa .c-tira .c-desbloq{flex-direction:row;gap:8px;min-height:44px;padding:4px 14px}

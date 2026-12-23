@@ -2,8 +2,8 @@
 // Service worker de Calco: permite usarla sin conexión.
 // CACHE y PRECACHE los escribe «node herramientas/sellar.js» a partir del contenido de los archivos:
 // al cambiar algo cambia el nombre de la caché y se borra la anterior.
-const CACHE = "calco-3.0-a9026722";
-const PRECACHE = ["./","index.html","app.css?r=3af13387","lineas.js?r=3af13387","trabajo.js?r=3af13387","app.js?r=3af13387","manifest.webmanifest","apple-touch-icon.png","icon-192.png","icon-512.png","icon-152.png","icon-167.png","icon-maskable-512.png","favicon-32.png"];
+const CACHE = "calco-3.1-385f5df7";
+const PRECACHE = ["./","index.html","app.css?r=4a292329","lineas.js?r=4a292329","trabajo.js?r=4a292329","app.js?r=4a292329","manifest.webmanifest","apple-touch-icon.png","icon-192.png","icon-512.png","icon-152.png","icon-167.png","icon-maskable-512.png","favicon-32.png"];
 const CRITICOS = n => n === "./" || n === "index.html" || /^(app\.css|app\.js|lineas\.js|trabajo\.js)\?r=/.test(n);
 
 self.addEventListener("install", e => {
