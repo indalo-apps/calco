@@ -6,7 +6,16 @@
   let F = null; // foto en curso: { id, G (gris), w, h, u, memo }
 
   function pon(id, G, w, h) { F = { id, G, w, h, u: Math.max(w, h) / 800, memo: new Map() }; }
-  function memo(k, f) { if (!F.memo.has(k)) F.memo.set(k, f()); return F.memo.get(k); }
+  // Lo calculado se guarda para no repetirlo, con un tope: al pasarse, se suelta lo que hace más que no se usa
+  const TOPE = 24 * 1048576;
+  const pesa = v => !v || typeof v !== "object" ? 0 : ArrayBuffer.isView(v) ? v.byteLength : Object.values(v).reduce((n, x) => n + pesa(x), 0);
+  function memo(k, f) {
+    const M = F.memo, v = M.has(k) ? M.get(k) : f(); M.delete(k); M.set(k, v);
+    let n = 0; for (const x of M.values()) n += pesa(x);
+    for (const [q, x] of M) { if (n <= TOPE || q === k) break; n -= pesa(x); M.delete(q); }
+    return v;
+  }
+  const memoria = () => F ? [...F.memo.values()].reduce((n, x) => n + pesa(x), 0) : 0;
 
   // Desenfoque por cajas (tres pasadas ≈ gaussiano)
   function caja(a, w, h, r) {
@@ -152,9 +161,10 @@
     return o;
   }
   // Los contornos como líneas de verdad: se recorren de punta a punta, se enderezan y se quitan las rayitas sueltas
-  function trazos(det) {
-    return memo("t" + det, () => {
-      const { w, h, u } = F, { m, lista } = adelgaza(bordes(det), w, h), visto = new Uint8Array(w * h);
+  // Con «eje», la foto es un dibujo de líneas: en vez de sus bordes (dos por raya) se recorre el centro de cada raya
+  function trazos(det, eje) {
+    return memo(eje ? "eje" : "t" + det, () => {
+      const { w, h, u } = F, E = eje ? tinta(F.G, w, h) : bordes(det), { m, lista } = adelgaza(E, w, h), visto = new Uint8Array(w * h);
       const V = [1, w, -1, -w, w + 1, w - 1, -w - 1, -w + 1], DX = [1, 0, -1, 0, 1, -1, -1, 1], DY = [0, 1, 0, -1, 1, 1, -1, -1];
       const vecinos = i => { let n = 0; for (let k = 0; k < 8; k++) n += m[i + V[k]]; return n; };
       const cadenas = [];
@@ -179,6 +189,13 @@
         const g = Math.hypot(x1 - x0, y1 - y0), q = ((y0 + y1) / 2 / T | 0) * cw + ((x0 + x1) / 2 / T | 0);
         if (g < 45 * u) dens[q]++; info.push({ p, g, q });
       }
+      if (eje) {
+        let n = 0; for (let i = 0; i < E.length; i++) if (E[i]) n++;
+        const grueso = n / Math.max(1, lista.length), pts = [], lon = [];
+        // Fuera las motas y las barbas que deja el adelgazado (más cortas que el grueso de la raya)
+        for (const c of info) { if (c.g < Math.max(2.5 * u, grueso * 1.1)) continue; const s = simplifica(c.p, 0.5 * u); lon.push(s.length / 2); for (const v of s) pts.push(v); }
+        return { pts: Float32Array.from(pts), lon: Uint32Array.from(lon) };
+      }
       const min = (5 + (10 - det) * 2.6) * u, minD = (12 + (10 - det) * 3.4) * u, pts = [], lon = [];
       for (const c of info) {
         if (c.g < (dens[c.q] >= 4 ? minD : min)) continue;
@@ -186,6 +203,60 @@
       }
       return { pts: Float32Array.from(pts), lon: Uint32Array.from(lon) };
     });
+  }
+
+  /* ----- Dibujos de líneas (plantillas, SVG, apuntes escaneados) ----- */
+  // El papel es el tono claro más repetido; la tinta, lo que se aparta de él
+  function papelDe(G) { const H = new Uint32Array(256); for (let i = 0; i < G.length; i++) H[clamp(G[i] | 0, 0, 255)]++; let b = 0; for (let v = 0; v < 256; v++) if (H[v] > H[b]) b = v; return b; }
+  function tinta(G, w, h) { const t = papelDe(G) - 35, E = new Uint8ClampedArray(w * h); for (let i = 0; i < E.length; i++) if (G[i] < t) E[i] = 255; return E; }
+  // ¿Es un dibujo de líneas? Casi todo papel, y la tinta en rayas finas (no aguanta que se le coma un poco por cada lado)
+  function esDibujo(G, w, h) {
+    const n = w * h, b = papelDe(G); if (b < 215 || n < 400) return false;
+    const E = tinta(G, w, h); let t = 0, claro = 0; for (let i = 0; i < n; i++) { if (E[i]) t++; if (G[i] >= b - 12) claro++; }
+    if (t < n * 0.0008 || t > n * 0.28 || claro < n * 0.68) return false;
+    const r = Math.max(2, Math.round(Math.max(w, h) * 0.006)), inv = new Uint8ClampedArray(n); for (let i = 0; i < n; i++) inv[i] = E[i] ? 0 : 255;
+    const M = maximo(inv, w, h, r); let queda = 0; for (let i = 0; i < n; i++) if (!M[i]) queda++;
+    return queda < t * 0.08;
+  }
+
+  /* ----- Buscar la hoja en la imagen de la cámara: la mancha clara más grande y las cuatro esquinas que mejor la encierran ----- */
+  function hoja(G, w, h) {
+    const n = w * h, B = desenfoca(G, w, h, 2), H = new Uint32Array(256); for (let i = 0; i < n; i++) H[clamp(B[i] | 0, 0, 255)]++;
+    // Umbral de Otsu (1979)
+    let tot = 0, sB = 0, wB = 0, mx = -1, um = 128; for (let v = 0; v < 256; v++) tot += v * H[v];
+    for (let v = 0; v < 256; v++) { wB += H[v]; if (!wB) continue; const wF = n - wB; if (!wF) break; sB += v * H[v]; const d = sB / wB - (tot - sB) / wF, q = wB * wF * d * d; if (q > mx) { mx = q; um = v; } }
+    let mejor = null; for (const d of [0, 18, -18, 34]) { const c = cuatro(B, w, h, um + d); if (c && (!mejor || c.nota > mejor.nota)) mejor = c; }
+    return mejor && mejor.q;
+  }
+  function cuatro(B, w, h, um) {
+    const n = w * h, v = new Uint8Array(n), pila = new Int32Array(n); let area = 0, ini = -1;
+    for (let i = 0; i < n; i++) {
+      if (v[i] || B[i] <= um) continue; let sp = 0, a = 0; pila[sp++] = i; v[i] = 1;
+      while (sp) { const j = pila[--sp], x = j % w; a++; for (const k of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) if (k >= 0 && k < n && !v[k] && B[k] > um) { v[k] = 1; pila[sp++] = k; } }
+      if (a > area) { area = a; ini = i; }
+    }
+    if (area < n * 0.08) return null;
+    // Extremos de cada fila de la mancha y su envolvente convexa
+    const m = new Uint8Array(n); let sp = 0; pila[sp++] = ini; m[ini] = 1; const x0 = new Int32Array(h).fill(w), x1 = new Int32Array(h).fill(-1);
+    while (sp) { const j = pila[--sp], x = j % w, y = (j - x) / w; if (x < x0[y]) x0[y] = x; if (x > x1[y]) x1[y] = x; for (const k of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) if (k >= 0 && k < n && !m[k] && B[k] > um) { m[k] = 1; pila[sp++] = k; } }
+    const P = []; for (let y = 0; y < h; y++) if (x1[y] >= 0) { P.push([x0[y], y]); if (x1[y] > x0[y]) P.push([x1[y], y]); }
+    P.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), media = L => { const o = []; for (const p of L) { while (o.length > 1 && cr(o[o.length - 2], o[o.length - 1], p) <= 0) o.pop(); o.push(p); } o.pop(); return o; };
+    let C = [...media(P), ...media([...P].reverse())]; if (C.length < 4) return null;
+    if (C.length > 70) { const k = C.length / 70; C = Array.from({ length: 70 }, (_, i) => C[Math.floor(i * k)]); }
+    let q = null, ma = 0; const N = C.length;
+    for (let i = 0; i < N; i++) for (let j = i + 2; j < N; j++) {
+      let a = 0, b = 0, ka = -1, kb = -1;
+      for (let k = i + 1; k < j; k++) { const s = Math.abs(cr(C[i], C[j], C[k])); if (s > a) { a = s; ka = k; } }
+      for (let k = j + 1; k < N + i; k++) { const s = Math.abs(cr(C[i], C[j], C[k % N])); if (s > b) { b = s; kb = k % N; } }
+      if (ka >= 0 && kb >= 0 && a + b > ma) { ma = a + b; q = [C[i], C[ka], C[j], C[kb]]; }
+    }
+    ma /= 2; const llena = area / ma; if (!q || ma < n * 0.1 || llena < 0.72) return null;
+    // Una esquina en el borde de la imagen: la hoja no se ve entera
+    if (q.some(([x, y]) => x < 3 || y < 3 || x > w - 4 || y > h - 4)) return null;
+    // En orden, desde arriba a la izquierda: el primer lado es el que va más de izquierda a derecha
+    const va = i => { const a = q[i], b = q[(i + 1) % 4]; return (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]); }; let s = 0; for (let i = 1; i < 4; i++) if (va(i) > va(s)) s = i;
+    return { q: [0, 1, 2, 3].map(i => q[(s + i) % 4].map(z => z + 0.5)), nota: Math.min(1, llena) };
   }
 
   // A lápiz: sobreexposición del gris alisado con su negativo desenfocado; luego se quitan las motas
@@ -226,11 +297,11 @@
     const { w, h, u } = F;
     if (o.modo === "manchas") return manchas(clamp(o.tonos | 0, 2, 5), clamp(o.suave | 0, 1, 5));
     const det = clamp(o.detalle | 0, 1, 10), gro = clamp(o.grosor | 0, 1, 5);
-    if (o.modo === "contorno") return { trazos: trazos(det), w, h, u };
+    if (o.modo === "contorno") return { trazos: trazos(det, o.eje === true), w, h, u };
     const alfa = lapiz(det, gro);
     return { alfa, halo: maximo(alfa, w, h, Math.max(1, Math.round(u * 1.1))), w, h };
   }
 
-  const API = { pon, calcula, id: () => F && F.id };
+  const API = { pon, calcula, esDibujo, hoja, memoria, id: () => F && F.id };
   if (typeof module === "object" && module.exports) module.exports = API; else raiz.LINEAS = API;
 })(typeof self !== "undefined" ? self : this);

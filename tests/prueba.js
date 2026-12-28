@@ -41,6 +41,9 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
   const esperaCapa = async (pg, antes) => pg.waitForFunction(n => CAPA_N > n && !!CAPA, antes, { timeout: 15000 });
   const toca = async (pg, sel) => { const n = await nCapa(pg); await pg.click(sel); await esperaCapa(pg, n); };
   const tr = pg => pg.evaluate(() => Object.assign({}, A.tr));
+  // Lo que está dentro de «Más»: abre la ventana, lo toca y la cierra si sigue abierta
+  const mas = async (pg, acc, sigue) => { await pg.click('[data-acc="mas"]'); await pg.click(`#sheet [data-acc="${acc}"]`); if (!sigue) { await pg.keyboard.press("Escape"); await pg.waitForTimeout(150); } };
+  const esq = async pg => { await pg.click('[data-acc="recortar"]'); await pg.waitForSelector("#rc"); if (!(await pg.locator("#rc-esq").count())) await pg.click('[data-din="A4"]'); await pg.click("#rc-esq"); await pg.waitForFunction(() => SUB === "esq"); await pg.waitForTimeout(150); };
   const caja = pg => pg.evaluate(() => { const t = A.tr, k = fit() * t.s, c = Math.abs(Math.cos(t.r)), s = Math.abs(Math.sin(t.r)), w = (BASE.width * c + BASE.height * s) * k, h = (BASE.width * s + BASE.height * c) * k; return { x0: W / 2 + t.x - w / 2, y0: H / 2 + t.y - h / 2, x1: W / 2 + t.x + w / 2, y1: H / 2 + t.y + h / 2, k }; });
 
   // Dónde caen dos esquinas de la foto en la imagen de la cámara (que llena la pantalla recortándose), en tantos por uno
@@ -78,16 +81,17 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     cierto("2 trabajador en segundo plano", await pg.evaluate(() => !!OBR));
     eq("2 la portada no se ve", await pg.locator("#app").isVisible(), false);
     const alto = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().height);
-    cierto("2 los controles no pasan de un tercio de la pantalla", alto <= 844 * 0.34, alto);
+    cierto("2 los controles no pasan de un tercio de la pantalla", alto <= 844 * 0.24, alto);
+    const nm = await pg.evaluate(() => [...document.querySelectorAll("#calco button,#calco input")].filter(x => x.offsetParent && x.type !== "file").length); cierto("2 al colocar, once mandos como mucho", nm <= 11, nm);
     eq("2 botones de 44 px", await pequenos(pg), []);
     eq("2 nada se sale por la derecha", await sale(pg), []);
     const ayudas = await pg.evaluate(() => { const p = document.querySelector("#c-panel").getBoundingClientRect(); return [...document.querySelectorAll(".c-herr button")].map(b => { const r = b.getBoundingClientRect(); return { t: b.textContent.trim(), dentro: r.left >= 0 && r.right <= innerWidth && r.top >= p.top && r.bottom <= p.bottom + 1 }; }); });
-    eq("2 las diez ayudas, enteras a la vista", ayudas.filter(a => !a.dentro).map(a => a.t), []);
-    eq("2 cuántas ayudas", ayudas.length, 10);
+    eq("2 las ayudas, enteras a la vista", ayudas.filter(a => !a.dentro).map(a => a.t), []);
+    eq("2 cuántas ayudas", ayudas.length, 5);
     const foto = await caja(pg), pan = await pg.evaluate(() => document.querySelector("#c-panel").getBoundingClientRect().top);
     cierto("2 la foto cabe por encima de los controles", foto.y1 <= pan + 1 && foto.y0 >= 0, [foto, pan]);
     const con = await capa(pg); cierto("2 «Contornos» dibuja líneas", con > 0.005 && con < 0.4, con);
-    await pg.click('[data-acc="lineas"]');
+    await mas(pg, "lineas", true); await pg.waitForTimeout(200);
     await toca(pg, '[data-campo="grosor"][data-d="1"]');
     const con3 = await capa(pg); cierto("2 más grosor, más línea", con3 > con, [con, con3]);
     eq("2 grosor 3", await pg.locator("#v-grosor").innerText(), "3");
@@ -101,13 +105,13 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     eq("2 en «Foto» no hay Detalle", await pg.locator("#v-detalle").count(), 0);
     await pg.click('[data-acc="listo"]'); await pg.fill("#c-op", "80"); await pg.dispatchEvent("#c-op", "input");
     eq("2 opacidad guardada", await pg.evaluate(() => PREF.ops.foto), 80);
-    await pg.click('[data-acc="grid"]'); eq("2 cuadrícula de casillas enteras (4:3)", await pg.locator('[data-acc="grid"]').innerText(), "3×2");
+    await pg.click('[data-acc="mas"]'); await pg.click('[data-acc="grid"]'); cierto("2 cuadrícula de casillas enteras (4:3)", /3×2/.test(await pg.locator('[data-acc="grid"]').innerText()));
     await pg.click('[data-acc="espejo"]'); eq("2 espejo", await pg.locator('[data-acc="espejo"]').getAttribute("aria-pressed"), "true");
     await pg.click('[data-acc="marcas"]'); eq("2 marcas", await pg.locator('[data-acc="marcas"]').getAttribute("aria-pressed"), "true");
-    await toca(pg, '[data-vista="contornos"]');
+    await pg.click('[data-acc="lineas"]'); await pg.waitForTimeout(200); await toca(pg, '[data-vista="contornos"]'); await pg.click('[data-acc="listo"]');
     eq("2 la etapa recuerda su grosor", await pg.evaluate(() => A.grosor), 3);
     eq("2 las líneas tienen su propia opacidad", await pg.inputValue("#c-op"), "85");
-    await pg.click('[data-acc="lineas"]'); eq("2 línea doble de partida", await pg.locator('[data-acc="color"]').innerText(), "Doble");
+    await mas(pg, "lineas", true); await pg.waitForTimeout(200); eq("2 línea doble de partida", await pg.locator('[data-acc="color"]').innerText(), "Doble");
     await pg.click('[data-acc="color"]'); eq("2 línea negra", await pg.locator('[data-acc="color"]').innerText(), "Negra");
     await axe(pg, "ajustar"); await pg.click('[data-acc="listo"]'); await pg.waitForTimeout(3000);
     await axe(pg, "pantalla de calcar");
@@ -132,7 +136,7 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     cierto("3 la rueda la agranda", (await tr(pg)).s > t.s * 1.2);
     await pg.click("#c-bloq"); cierto("3 bloqueada: sin panel", !(await pg.locator("#c-panel").isVisible()));
     cierto("3 bloqueada: tira con opacidad", await pg.locator("#c-op2").isVisible());
-    cierto("3 bloqueada: «Ver papel» y parpadeo", await pg.locator("#c-tira [data-papel]").isVisible() && await pg.locator('#c-tira [data-acc="parp"]').isVisible());
+    cierto("3 bloqueada: «Ver papel» y parpadeo", await pg.locator("#c-tira [data-papel]").isVisible() && await pg.locator('#c-tira [data-acc="verfoto"]').isVisible());
     await pg.fill("#c-op2", "30"); await pg.dispatchEvent("#c-op2", "input");
     eq("3 bloqueada se cambia la opacidad", await pg.evaluate(() => PREF.ops[A.modo]), 30);
     eq("3 botones de 44 px bloqueada", await pequenos(pg), []);
@@ -236,12 +240,12 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     eq("7 guardar las líneas", des.suggestedFilename(), "foto-textura - lineas.png");
     // Recortar con la forma de la hoja
     await pg.click('[data-acc="recortar"]'); await pg.waitForSelector("#rc");
-    await pg.click('[data-hoja="vertical"]'); const n = await nCapa(pg); await pg.click("#rc-ok"); await esperaCapa(pg, n);
+    await pg.click('[data-din="A4"]'); await pg.click('[data-ori="v"]'); await pg.click('[data-rec="1"]'); const n = await nCapa(pg); await pg.click("#rc-ok"); await esperaCapa(pg, n);
     const prop = await pg.evaluate(() => BASE.width / BASE.height);
     cierto("7 recorte vertical, como un A4", Math.abs(prop - 1 / Math.SQRT2) < 0.01, prop);
     // Por etapas
-    const n2 = await nCapa(pg); await pg.click('[data-vista="encaje"]'); await esperaCapa(pg, n2);
-    eq("7 etapa «Encaje»", await pg.evaluate(() => [A.modo, A.detalle, A.grosor]), ["contorno", 2, 3]);
+    const n2 = await nCapa(pg); await pg.click("#c-bloq"); await esperaCapa(pg, n2);
+    eq("7 la primera vez que se dibuja se empieza por el «Encaje»", await pg.evaluate(() => [A.modo, A.detalle, A.grosor]), ["contorno", 2, 3]);
     await ctx.close(); }
 
   // 9 · Auditoría de la 2.0: borrar de verdad, deshacer, ajustes por foto, esquinas, lupa, goma, medidas, mesa de luz, SVG y vídeo
@@ -267,12 +271,12 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     await pg.click('[data-acc="centrar"]'); await pg.click('[data-acc="deshacer"]'); eq("9 «Deshacer» recupera el encaje tras Centrar", await tr(pg), t1);
     await pg.click('[data-acc="deshacer"]'); eq("9 y también el movimiento", await tr(pg), t0);
     await pg.click('[data-acc="recortar"]'); await pg.click("#rc-ok"); await pg.waitForTimeout(200); eq("9 «Aplicar» sin tocar nada no mueve la foto", await tr(pg), t0);
-    await pg.click('[data-acc="espejo"]'); await pg.click('[data-acc="grid"]'); await salir(); await mete("i");
+    await mas(pg, "espejo"); await mas(pg, "grid"); await salir(); await mete("i");
     eq("9 el espejo y la cuadrícula no pasan a otra foto", await pg.evaluate(() => [A.espejo, A.grid]), [false, 0]);
     // Esquinas: se marca la hoja y la foto se coloca dentro sin estirarse
     await pg.waitForTimeout(3000); const te = await tr(pg);
-    await pg.click('[data-acc="esq"]'); await pg.click('[data-acc="listo"]'); eq("9 entrar y salir de «Esquinas» sin tocar nada no cambia la foto", [await tr(pg), await pg.evaluate(() => A.papel)], [te, null]);
-    await pg.click('[data-acc="esq"]'); await axe(pg, "esquinas");
+    await esq(pg); await pg.click('[data-acc="listo"]'); await pg.click('[data-acc="deshacer"]'); eq("9 entrar y salir de «Esquinas» y deshacer deja la foto como estaba", [await tr(pg), await pg.evaluate(() => A.papel)], [te, null]);
+    await esq(pg); await axe(pg, "esquinas");
     const e = await pg.evaluate(() => hojaPantalla()), dest = e.map(([x, y], i) => [x + [30, -30, 5, -4][i], y + [30, 20, -20, 15][i]]);
     for (let i = 0; i < 4; i++) { await pg.mouse.move(...e[i]); await pg.mouse.down(); await pg.mouse.move(...dest[i], { steps: 3 }); await pg.mouse.up(); }
     const hoja = await pg.evaluate(() => hojaPantalla());
@@ -289,17 +293,18 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     cierto("9 la imagen en perspectiva cae donde dice la cuenta", cv.every(v => Math.abs(v) < 1.5), cv);
     await pg.evaluate(() => { const t = A.tr; iniGesto(); gesto.p = [{ x: 150, y: 280 }, { x: 250, y: 300 }]; punteros.set(91, { x: 140, y: 300 }); punteros.set(92, { x: 270, y: 270 }); aplicaGesto(); punteros.clear(); gesto = null; });
     cierto("9 con dos dedos, girada y ampliada, también", rect(await lados()), await lados());
-    await pg.click('[data-acc="esq"]'); const q1 = await pg.evaluate(() => hojaPantalla());
+    await esq(pg); const q1 = await pg.evaluate(() => hojaPantalla());
     await pg.mouse.move(...q1[0]); await pg.mouse.down(); await pg.mouse.move(q1[2][0] + 5, q1[2][1] + 60, { steps: 4 }); await pg.mouse.up();
     cierto("9 no se puede cruzar una esquina", await pg.evaluate(() => convexo(A.papel.q)));
-    await pg.click('[data-papel-t="A5"]'); const l2 = await lados(); eq("9 A5", [l2.w, l2.h], [21, 14.8]); cierto("9 en A5 cabe entera", l2.dentro && rect(l2), l2);
-    await pg.click('[data-papel-t="otra"]'); await pg.fill("#oh-a", "20"); await pg.fill("#oh-b", "20,5"); await pg.click("#oh-ok"); await pg.waitForTimeout(300);
+    await pg.click('[data-acc="listo"]'); await pg.click('[data-acc="recortar"]'); await pg.click('[data-din="A5"]'); await pg.click("#rc-ok"); await pg.waitForTimeout(200); const l2 = await lados(); eq("9 A5", [l2.w, l2.h], [21, 14.8]); cierto("9 en A5 cabe entera", l2.dentro && rect(l2), l2);
+    await pg.click('[data-acc="recortar"]'); await pg.click('[data-din="otra"]'); await pg.fill("#oh-a", "2"); await pg.click("#rc-ok"); cierto("9 avisa si la medida no vale", /entre 3 y 200/.test(await pg.locator("#oh-msg").innerText()));
+    await pg.fill("#oh-a", "20"); await pg.fill("#oh-b", "20,5"); await pg.click("#rc-ok"); await pg.waitForTimeout(300);
     const l3 = await lados(); cierto("9 hoja a medida", Math.min(l3.w, l3.h) === 20 && Math.max(l3.w, l3.h) === 20.5 && rect(l3), l3);
     // Se guarda y vuelve igual
-    await pg.click('[data-acc="listo"]'); const g0 = await enCam(pg); await salir(); await pg.reload(); await pg.waitForSelector("[data-abre]"); await pg.click("[data-abre]"); await pg.waitForFunction(() => camOK && CAPA); await pg.waitForTimeout(300);
+    const g0 = await enCam(pg); await salir(); await pg.reload(); await pg.waitForSelector("[data-abre]"); await pg.click("[data-abre]"); await pg.waitForFunction(() => camOK && CAPA); await pg.waitForTimeout(300);
     cierto("9 la hoja marcada se guarda con la foto", cerca(await enCam(pg), g0), [g0, await enCam(pg)]);
     // Goma, sobre la foto deformada
-    await pg.click('[data-acc="lineas"]'); await pg.click('[data-acc="goma"]'); await pg.click('[data-goma="2"]');
+    await mas(pg, "lineas", true); await pg.waitForTimeout(200); await pg.click('[data-acc="goma"]'); await pg.click('[data-goma="2"]');
     const antesG = await capa(pg); await pg.mouse.move(90, 300); await pg.mouse.down(); await pg.mouse.move(300, 300, { steps: 12 }); await pg.mouse.up();
     const con = await capa(pg); cierto("9 la goma quita líneas", con < antesG, [antesG, con]);
     const svgL = await pg.evaluate(() => { const a = svgLineas(), g = A.goma; A.goma = []; const b = svgLineas(); A.goma = g; return [a.length, b.length, a.slice(0, 40)]; });
@@ -307,14 +312,14 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     await pg.click('[data-acc="deshacer"]'); cierto("9 la goma se deshace", Math.abs(await capa(pg) - antesG) < 1e-6);
     await pg.click('[data-acc="listo"]');
     // Medidas en centímetros
-    await pg.click('[data-acc="esq"]'); await pg.click('[data-acc="enderezar"]'); eq("9 quitar la hoja", await pg.evaluate(() => A.papel), null);
-    await pg.click('[data-acc="recortar"]'); await pg.waitForTimeout(350); await axe(pg, "tu hoja"); await pg.click('[data-din="A5"]');
+    await esq(pg); await pg.click('[data-acc="enderezar"]'); eq("9 quitar la hoja", await pg.evaluate(() => A.papel), null);
+    await pg.click('[data-acc="recortar"]'); await pg.waitForTimeout(350); await axe(pg, "tu hoja"); await pg.click('[data-din=""]'); await pg.click('[data-din="A5"]'); await pg.click('[data-ori="a"]');
     cierto("9 la vista del recorte no se sale", await pg.evaluate(() => { const b = document.querySelector(".sheet-body"), s = getComputedStyle(b); return document.querySelector("#rc").getBoundingClientRect().right <= b.getBoundingClientRect().right - parseFloat(s.paddingRight) + 1; }));
     await pg.click("#rc-ok"); await pg.waitForTimeout(200);
-    eq("9 cuadrícula en centímetros", await pg.locator('[data-acc="grid"]').innerText(), "2 cm"); eq("9 ancho de un A5 apaisado", await pg.evaluate(() => A.ancho), 21);
+    eq("9 cuadrícula en centímetros", await pg.evaluate(() => casillas().texto), "2 cm"); eq("9 una foto 4:3 entera en un A5 apaisado mide 19,7 cm", await pg.evaluate(() => A.ancho), 19.7);
     // Dibujar: etapas sin mover la foto, lupa y vídeo
     await pg.click("#c-bloq"); const q0 = await tr(pg); await pg.click('[data-acc="etapas"]'); await axe(pg, "dibujar con etapas"); eq("9 dibujando, botones de 44 px", await pequenos(pg), []);
-    await toca(pg, '#c-tira [data-vista="detalle"]'); eq("9 cambiar de etapa bloqueada no mueve la foto", [await tr(pg), await pg.evaluate(() => A.detalle)], [q0, 9]);
+    while (await pg.evaluate(() => A.vista) !== "detalle") await toca(pg, '[data-acc="sig"],[data-acc="volver"]'); eq("9 cambiar de etapa bloqueada no mueve la foto", [await tr(pg), await pg.evaluate(() => A.detalle)], [q0, 9]);
     await pg.click('[data-acc="video"]'); await pg.waitForTimeout(400); cierto("9 avisa de que graba", await pg.locator("#c-rec").isVisible());
     await pg.click('[data-acc="lupa"]'); await pg.mouse.move(195, 300); await pg.mouse.down(); await pg.mouse.move(150, 260, { steps: 3 }); await pg.mouse.up();
     const lu = await pg.evaluate(() => { const r = document.querySelector("#cam").getBoundingClientRect(); return [LUPA, LX, LY, r.width / W, A.tr]; });
@@ -347,7 +352,7 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     const giro = await pg.evaluate(() => { const f = (tr, vp) => ({ tr, papel: null, vp, recorte: null }), v0 = { w: 390, h: 844, a: 0, cw: 1080, ch: 1920 }, v1 = { w: 844, h: 390, a: 90, cw: 1920, ch: 1080 }, a = f({ x: 30, y: -80, s: 0.8, r: 0.1 }, v0), b = pasaSitio(a, v1), c = pasaSitio(Object.assign({ recorte: null }, b), v0), k = (t, v) => t.s * fitDe(ORIG.width, ORIG.height, v.w, v.h);
       return { x: b.tr.x, y: b.tr.y, r: b.tr.r, k: k(b.tr, v1) / k(a.tr, v0), ida: Math.hypot(c.tr.x - 30, c.tr.y + 80) + Math.abs(c.tr.s - 0.8) }; });
     cierto("11 girar 90°: gira, no cambia de tamaño y se puede volver", Math.abs(giro.x + 80) < 1e-6 && Math.abs(giro.y + 30) < 1e-6 && Math.abs(giro.r - 0.1 + Math.PI / 2) < 1e-6 && Math.abs(giro.k - 1) < 1e-6 && giro.ida < 1e-6, giro);
-    await pg.click('[data-acc="espejo"]'); await pg.evaluate(() => { angulo = () => 90; }); await pg.setViewportSize({ width: 820, height: 1180 }); await pg.waitForTimeout(300);
+    await mas(pg, "espejo"); await pg.evaluate(() => { angulo = () => 90; }); await pg.setViewportSize({ width: 820, height: 1180 }); await pg.waitForTimeout(300);
     const g1 = await tr(pg); await pg.click('[data-acc="deshacer"]'); const g2 = await tr(pg);
     cierto("11 «Deshacer» tras girar la pantalla quita el espejo y conserva el giro", Math.abs(g1.r) > 1.5 && ["x", "y", "s", "r"].every(k => Math.abs(g1[k] - g2[k]) < 1e-6) && !(await pg.evaluate(() => A.espejo)), [g1, g2]);
     await pg.click("#c-salir"); await pg.waitForTimeout(300);
@@ -380,15 +385,80 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     await pg.click('[data-acc="listo"]'); await pg.click("#c-bloq"); await pg.click('[data-acc="etapas"]'); await pg.click('[data-acc="fugas"]'); eq("11 dibujando, se quitan y se ponen", await F(), null);
     cierto("11 sin errores", errs.length === 0, errs); await ctx.close(); }
 
+  // 12 · Análisis de la 3.1: dibujos de líneas, etapas, aguadas, seguir donde estabas, vídeo guardado, miniaturas, lupa, nivel, buscar la hoja, comparar y copia
+  { const { ctx, pg, errs } = await nuevo(); await ctx.addInitScript(() => { DeviceOrientationEvent.requestPermission = async () => "granted"; }); await pg.goto(URL); await pg.waitForSelector("#p-foto");
+    const lista = () => pg.waitForFunction(() => enCalco && camOK && CAPA && (A.modo === "foto" || RES && RES.base === BASE_ID));
+    // Diez rayas negras sobre blanco: antes salían veinte
+    for (const g of [3, 6, 10]) {
+      await pg.evaluate(async g => { const c = document.createElement("canvas"); c.width = 1600; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 1600, 1200); x.lineWidth = g; for (let i = 0; i < 10; i++) { x.beginPath(); x.moveTo(150 + i * 140, 100); x.lineTo(150 + i * 140, 1100); x.stroke(); } await abreArchivo(new File([await aBlob(c, "image/png")], "plantilla.png", { type: "image/png" }), false); }, g); await lista();
+      const c = await pg.evaluate(() => { const c = compone(RES, "negro", 1), d = c.getContext("2d").getImageData(0, 600, c.width, 1).data, X = []; let on = false; for (let i = 3; i < d.length; i += 4) { const s = d[i] > 100; if (s && !on) X.push((i - 3) / 4); on = s; } return { lineal: A.lineal, n: RES.trazos.lon.length, X, svg: (svgLineas().match(/M/g) || []).length }; });
+      cierto(`12 raya de ${g} puntos: una línea por trazo, en su centro, también en el SVG`, c.lineal && c.n === 10 && c.svg === 10 && c.X.length === 10 && c.X.every((x, i) => Math.abs(x - 150 - i * 140) < 3), c);
+      if (g === 6) { await pg.click("#c-bloq"); eq("12 una plantilla no tiene etapas", [await pg.locator("#c-etapa-t b").innerText(), await pg.locator('[data-acc="sig"]').count()], ["Líneas", 0]); await pg.focus("#c-desbloq"); await pg.keyboard.press("Enter");
+        await mas(pg, "lineas", true); await pg.waitForTimeout(200); await toca(pg, '[data-acc="lineal"]'); eq("12 se puede decir que no es una plantilla", await pg.evaluate(() => [A.lineal, RES.trazos.lon.length]), [false, 10]); await pg.click('[data-acc="listo"]'); }
+      await pg.click("#c-salir"); await pg.waitForTimeout(200);
+    }
+    await pg.setInputFiles("#p-file", TEXTURA); await lista(); eq("12 una foto no es una plantilla", await pg.evaluate(() => A.lineal), false);
+    const k0 = await pg.evaluate(async () => { const f = FOTOS[0], i = await createImageBitmap(f.mini); return [i.width, i.height, f.mini.size < 30000]; }); eq("12 miniatura pequeña", k0, [192, 192, true]);
+    // Etapas con «Siguiente»
+    const ve = []; await pg.click("#c-bloq"); await pg.waitForFunction(() => A.vista === "encaje" && RES.det === 2); ve.push(await pg.locator("#c-etapa-t b").innerText());
+    const c0 = await tr(pg); for (let i = 0; i < 3; i++) { await toca(pg, '[data-acc="sig"]'); ve.push(await pg.locator("#c-etapa-t b").innerText()); }
+    eq("12 las cuatro etapas, en orden y sin mover la foto", [ve, await tr(pg)], [["1 de 4 · Encaje", "2 de 4 · Contornos", "3 de 4 · Detalle", "4 de 4 · Sombras"], c0]); await axe(pg, "sombras al dibujar");
+    // Aguadas: cada una cubre menos que la anterior y la primera, lo mismo que todas
+    const ag = []; for (const k of [0, 1, 2]) { await toca(pg, `[data-agu="${k}"]`); ag.push(await capa(pg)); } cierto("12 aguadas, de más a menos papel cubierto", Math.abs(ag[0] - ag[1]) < 0.01 && ag[2] < ag[1] - 0.1 && ag[2] > 0.05, ag);
+    await toca(pg, '[data-acc="ant"]'); eq("12 etapa anterior", await pg.evaluate(() => A.vista), "detalle");
+    await toca(pg, '[data-acc="verfoto"]'); eq("12 «Ver foto» y volver", [await pg.locator("#c-etapa-t b").innerText(), await pg.locator(".c-sig").innerText()], ["Foto", "Volver a\nDetalle"]); await toca(pg, '[data-acc="volver"]'); eq("12 vuelve a su etapa", await pg.evaluate(() => A.vista), "detalle");
+    // Lupa: el grueso en la pantalla no crece
+    const gr = () => pg.evaluate(() => ({ z: CAPA_Z, an: CAPA.width / BASE.width })); await pg.click('[data-acc="lupa"]'); await pg.click('[data-acc="lupa"]'); const lz = await gr(); await pg.click('[data-acc="lupa"]'); const l1 = await gr(); cierto("12 con la lupa, línea fina y más nítida", lz.z === 3 && lz.an > 1.5 && l1.z === 1 && l1.an === 1, [lz, l1]);
+    // Comparar
+    await pg.click('[data-acc="etapas"]'); await pg.click('[data-acc="comparar"]'); eq("12 comparar para la imagen", await pg.evaluate(() => [video.paused, COMP]), [true, "dos"]); await axe(pg, "comparar");
+    await pg.click('[data-comp="dibujo"]'); await pg.waitForTimeout(100); const pin = () => pg.evaluate(() => { const d = ctx.getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 400) if (d[i]) n++; return n; }); eq("12 «Tu dibujo» quita la foto", await pin(), 0);
+    await pg.click('[data-comp="foto"]'); await pg.waitForTimeout(100); cierto("12 «La foto» la enseña entera", await pin() > 500); await pg.click('[data-acc="seguir"]'); await pg.waitForTimeout(150); eq("12 al seguir, la cámara sigue", await pg.evaluate(() => [video.paused, COMP]), [false, ""]);
+    // El sistema cierra la app a mitad de dibujo, con el vídeo en marcha
+    await pg.click('[data-acc="video"]'); await pg.waitForTimeout(2600); const nv = await pg.evaluate(() => VID.fr.length); const q0 = await enCam(pg);
+    await pg.reload(); await pg.waitForFunction(() => enCalco && bloqueado && camOK); await pg.waitForTimeout(400);
+    const v = await pg.evaluate(() => [A.nombre, A.vista, VID.on, VID.fr.length]); cierto("12 al volver a abrir, sigue dibujando en la misma etapa y con el vídeo", v[0] === "foto-textura" && v[1] === "detalle" && v[2] && nv >= 2 && v[3] >= nv, [v, nv]); cierto("12 y con el mismo encaje", cerca(await enCam(pg), q0));
+    // Movimiento: los avisos del sensor, simulados
+    const incl = (b, g, n) => pg.evaluate(async ([b, g, n]) => { for (let i = 0; i < n; i++) { dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta: b, gamma: g })); await new Promise(r => setTimeout(r, 40)); } }, [b, g, n]);
+    await pg.focus("#c-desbloq"); await pg.keyboard.press("Enter"); await pg.click("#c-nivel"); await incl(1, 0, 20); eq("12 nivel encendido", await pg.evaluate(() => [PREF.nivel, SEN.on]), [true, true]); await pg.click("#c-bloq");
+    await pg.waitForTimeout(1500); await incl(1, 0, 12); eq("12 quieto no avisa", await pg.locator("#c-mov").isVisible(), false); await incl(4, 1, 8); await incl(1, 0, 20); eq("12 un toque corto no avisa", await pg.locator("#c-mov").isVisible(), false);
+    await incl(5, 0, 45); eq("12 si se inclina y se queda, avisa", await pg.locator("#c-mov").isVisible(), true); await axe(pg, "aviso de movimiento"); await pg.click('[data-acc="movido"]'); eq("12 aviso cerrado", await pg.locator("#c-mov").isVisible(), false);
+    await pg.focus("#c-desbloq"); await pg.keyboard.press("Enter"); await incl(6, 0, 40); eq("12 nivel: inclinado 6°", await pg.locator("#c-nivel").innerText(), "6°"); await incl(0.4, 0, 40); eq("12 nivel: plano", await pg.locator("#c-nivel").innerText(), "Plano"); await axe(pg, "nivel"); eq("12 colocar, botones de 44 px", await pequenos(pg), []);
+    // Vídeo: salir, borrar
+    await pg.click("#c-salir"); await pg.waitForTimeout(500); await pg.keyboard.press("Escape"); await pg.reload(); await pg.waitForTimeout(700); eq("12 al salir ya no se reanuda y el vídeo sigue guardado", await pg.evaluate(() => [enCalco, VID.on, VID.fr.length > 1]), [false, false, true]);
+    await pg.click("#p-ajustes"); await pg.click("#vid-borra"); await pg.waitForTimeout(200); eq("12 imágenes del vídeo borradas de verdad", await pg.evaluate(async () => [VID.fr.length, (await DV.todas()).length]), [0, 0]);
+    // Copia: guardar, borrar todo y recuperar
+    const antes = await pg.evaluate(() => FOTOS.map(f => [f.id, f.nombre, f.tr, f.vista, f.blob.size]));
+    const [des] = await Promise.all([pg.waitForEvent("download"), pg.click("#set-copia")]); const fich = await des.path(); cierto("12 nombre de la copia", /^Calco - copia \d{4}-\d\d-\d\d\.json$/.test(des.suggestedFilename()), des.suggestedFilename());
+    await pg.waitForTimeout(200); await pg.click("#p-ajustes"); await pg.click("#set-borra"); await pg.click("#set-borra-si"); await pg.waitForTimeout(300);
+    await pg.setInputFiles("#set-lee-f", { name: "copia.json", mimeType: "application/json", buffer: fs.readFileSync(fich) }); await pg.waitForFunction(n => FOTOS.length === n, antes.length); await pg.reload(); await pg.waitForSelector("[data-abre]");
+    eq("12 la copia devuelve las fotos con su encaje", await pg.evaluate(() => FOTOS.map(f => [f.id, f.nombre, f.tr, f.vista, f.blob.size])), antes);
+    await pg.click("#p-ajustes"); await pg.setInputFiles("#set-lee-f", { name: "x.json", mimeType: "application/json", buffer: Buffer.from('{"a":1}') }); await pg.waitForTimeout(150); cierto("12 rechaza lo que no es una copia", /no es una copia/.test(await pg.locator("#toast").innerText()));
+    await pg.setInputFiles("#set-lee-f", { name: "x.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ app: "calco", fotos: [{ id: 'f1"><img src=x>', blob: "data:image/png;base64,AAAA" }, { id: "f9", blob: "data:text/html;base64,AAAA" }] })) }); await pg.waitForTimeout(200); cierto("12 y las fotos estropeadas", /2 no se han podido leer/.test(await pg.locator("#toast").innerText()) && await pg.evaluate(() => FOTOS.length) === antes.length, await pg.locator("#toast").innerText());
+    cierto("12 sin errores", errs.length === 0, errs); await ctx.close(); }
+  // Buscar la hoja: una hoja clara en perspectiva sobre una mesa, puesta en lugar de la cámara
+  { const { ctx, pg, errs } = await nuevo(); await pg.goto(URL); await pg.click("#p-ejemplo"); await pg.waitForFunction(() => camOK && CAPA); await esq(pg);
+    const f = await pg.evaluate(async () => {
+      const c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const x = c.getContext("2d"), Q = [[260, 400], [800, 380], [850, 1230], [220, 1260]]; let s = 7; const az = () => (s = s * 16807 % 2147483647) / 2147483647;
+      x.fillStyle = "#6b5a48"; x.fillRect(0, 0, 1080, 1920); for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(${az() > 0.5 ? "255,240,220" : "0,0,0"},.12)`; x.fillRect(0, az() * 1920, 1080, 2 + az() * 9); }
+      x.fillStyle = "#e6e2da"; x.beginPath(); Q.forEach(p => x.lineTo(...p)); x.fill(); x.fillStyle = "#9c7a63"; x.beginPath(); x.ellipse(860, 900, 150, 50, 0.4, 0, 7); x.fill();
+      const st = c.captureStream(5); video.srcObject = st; await video.play(); for (let i = 0; i < 40 && video.videoWidth !== 1080; i++) { x.fillRect(0, 0, 1, 1); await new Promise(r => setTimeout(r, 100)); }
+      ajustaVista(false); buscaHoja(); const z = Math.max(W / 1080, H / 1920); return { d: hojaPantalla().map(([a, b], i) => Math.hypot(a - W / 2 - (Q[i][0] - 540) * z, b - H / 2 - (Q[i][1] - 960) * z)), w: video.videoWidth };
+    });
+    cierto("12 «Buscar» encuentra las cuatro esquinas (a menos de 4 px)", f.w === 1080 && f.d.every(v => v < 4), f);
+    const q = await pg.evaluate(async () => { const c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const x = c.getContext("2d"), antes = JSON.stringify(A.papel.q); x.fillStyle = "#6b5a48"; x.fillRect(0, 0, 1080, 1920); const st = c.captureStream(5); video.srcObject = st; await video.play(); for (let i = 0; i < 6; i++) { x.fillRect(0, 0, 1, 1); await new Promise(r => setTimeout(r, 100)); } buscaHoja(); return [antes === JSON.stringify(A.papel.q), $("#toast").textContent]; });
+    cierto("12 sin hoja, lo dice y no cambia nada", q[0] && /No encuentro/.test(q[1]), q); cierto("12 sin errores al buscar", errs.length === 0, errs); await ctx.close(); }
+
   // 10 · Ningún botón corta su texto ni queda fuera del panel, en todos los tamaños y con cada panel abierto
   for (const [w, h] of [[375, 667], [390, 844], [430, 932], [844, 390], [820, 1180], [1180, 820]]) {
     const { ctx, pg } = await nuevo({ viewport: { width: w, height: h } }); await pg.goto(URL); await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])"); await esperaCapa(pg, 0);
     const mal = () => pg.evaluate(() => { const P = document.querySelector(bloqueado ? "#c-tira" : "#c-panel"), p = P.getBoundingClientRect(); return [...P.querySelectorAll("button")].filter(b => { const r = document.createRange(); r.selectNodeContents(b.lastChild); const a = r.getBoundingClientRect(), c = b.getBoundingClientRect(); return a.left < c.left - 0.6 || a.right > c.right + 0.6 || a.bottom > c.bottom + 0.6 || c.bottom > p.bottom + 1 || c.top < p.top - 1; }).map(b => b.textContent.trim()); });
-    await pg.click('[data-acc="grid"]'); eq(`10 ${w}×${h} colocar`, await mal(), []);
-    await pg.click('[data-vista="sombras"]'); await pg.click('[data-acc="lineas"]'); eq(`10 ${w}×${h} ajustar`, await mal(), []);
-    await pg.click('[data-acc="listo"]'); await pg.click('[data-acc="esq"]'); eq(`10 ${w}×${h} esquinas`, await mal(), []); await pg.click('[data-acc="listo"]');
+    eq(`10 ${w}×${h} colocar`, await mal(), []);
+    await mas(pg, "lineas", true); await pg.waitForTimeout(200); await pg.click('[data-vista="sombras"]'); await pg.click('[data-vista="contornos"]'); eq(`10 ${w}×${h} ajustar`, await mal(), []);
+    await pg.click('[data-acc="listo"]'); await esq(pg); eq(`10 ${w}×${h} esquinas`, await mal(), []); await pg.click('[data-acc="listo"]');
     await pg.evaluate(() => { A.persp = { n: 2, ver: true, seg: PERSP0[2] }; sub("persp"); }); eq(`10 ${w}×${h} perspectiva`, await mal(), []); await pg.click('[data-acc="listo"]'); await pg.click("#c-bloq"); await pg.click('[data-acc="lupa"]'); eq(`10 ${w}×${h} dibujar`, await mal(), []);
-    await pg.evaluate(() => { A.persp = { n: 2, ver: true, seg: PERSP0[2] }; }); await pg.click('[data-acc="etapas"]'); eq(`10 ${w}×${h} etapas`, await mal(), []);
+    await pg.evaluate(() => { A.persp = { n: 2, ver: true, seg: PERSP0[2] }; }); await pg.click('[data-acc="etapas"]'); eq(`10 ${w}×${h} ayudas`, await mal(), []);
+    await pg.evaluate(() => { A.tonos = 5; cambiaVista("sombras"); A.tonos = 5; pintaPanel(); }); eq(`10 ${w}×${h} sombras con ayudas`, await mal(), []); eq(`10 ${w}×${h} dibujar, 44 px`, await pequenos(pg), []);
+    await pg.waitForFunction(() => camOK); await pg.click('#c-tira [data-acc="comparar"] >> nth=0'); eq(`10 ${w}×${h} comparar`, await mal(), []); await pg.click('[data-acc="seguir"]');
     await ctx.close(); }
 
   // 8 · Sin conexión: la app abre y calcula las líneas desde la copia guardada
@@ -397,11 +467,11 @@ const FOTO = path.join(__dirname, "foto-prueba.jpg"), TEXTURA = path.join(__dirn
     await ctx.setOffline(true); await pg.reload(); await pg.waitForSelector("#p-foto", { timeout: 6000 });
     cierto("8 abre sin conexión", await pg.locator("#p-ejemplo").isVisible());
     await pg.click("#p-ejemplo"); await pg.waitForSelector("#calco:not([hidden])"); await esperaCapa(pg, 0);
-    await toca(pg, '[data-vista="lapiz"]'); cierto("8 calcula sin conexión", (await capa(pg)) > 0.005);
+    await mas(pg, "lineas", true); await pg.waitForTimeout(200); await toca(pg, '[data-vista="lapiz"]'); cierto("8 calcula sin conexión", (await capa(pg)) > 0.005);
     await ctx.close(); }
 
   await br.close(); srv.close();
   console.log(`${ok} comprobaciones correctas, ${fallos.length} fallos`);
   fallos.forEach(f => console.log("  ✗ " + f));
   process.exit(fallos.length ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); fallos.forEach(f => console.log("  ✗ " + f)); process.exit(1); });

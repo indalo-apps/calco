@@ -98,7 +98,7 @@ body.calcando .toast{bottom:auto;top:calc(70px + var(--safe-t))}
 #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #calco.sin-cam #cam{display:none}
 #calco.mesa{background:#fff}
-#c-bloq{background:#fff;color:#0c1214;border-color:#0c1214;font-weight:800}
+#c-bloq{background:#fff;color:#0c1214;border-color:#0c1214;font-weight:800;font-size:1rem;min-height:48px;width:100%}
 #capa{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
 #lienzo{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #lienzo:focus-visible{outline:3px solid #ffd54a;outline-offset:-3px}
@@ -210,3 +210,30 @@ body.calcando .toast{bottom:auto;top:calc(70px + var(--safe-t))}
 /* Mesa de luz bloqueada: solo un botón pequeño arriba, lejos de la mano (3.1) */
 #calco.mesa .c-tira{top:calc(8px + var(--safe-t));bottom:auto;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;padding:0;border:0;background:none}
 #calco.mesa .c-tira .c-desbloq{flex-direction:row;gap:8px;min-height:44px;padding:4px 14px}
+
+/* Colocar y dibujar más sencillo (4.0) */
+.c-mini{gap:8px}.c-mini #c-bloq{width:auto;flex:1;min-height:44px}
+.c-etapa{display:flex;align-items:center;gap:8px;min-height:52px}
+.c-etapa p{flex:1;min-width:0;margin:0;line-height:1.2;font-size:.95rem}
+.c-etapa p span{display:block;font-size:.82rem;color:#d5dddd;margin-top:2px}
+.c-etapa .solo{min-height:52px}
+.c-sig{flex:none;min-height:52px;background:#fff;color:#0c1214;border-color:#fff;font-weight:800;line-height:1.1;text-align:center}
+.c-sig small{display:block;font-size:.8rem;font-weight:600;margin-top:2px}
+.c-agu span{font-weight:600;font-size:.88rem;flex:none}.c-agu .c-seg{flex:1;flex-wrap:nowrap}.c-agu .c-seg button{min-width:44px}
+.c-ayudas .cbtn{flex:1 1 22%}
+#c-nivel{min-width:92px;font-variant-numeric:tabular-nums}
+#c-nivel[aria-pressed="true"]{background:rgba(12,18,20,.86);color:#fff;border-color:#fff}
+#c-nivel.plano[aria-pressed="true"]{background:#fff;color:#0c1214}
+.burb{width:26px;height:26px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6}.burb .b{fill:currentColor;stroke:none}
+.c-mov{position:absolute;left:12px;right:12px;top:calc(12px + var(--safe-t));margin:0 auto;max-width:460px;background:rgba(12,18,20,.94);border:2px solid #fff;border-radius:14px;padding:12px;z-index:4;display:flex;gap:10px;align-items:center}
+.c-mov p{margin:0;flex:1;font-size:.9rem;line-height:1.3}
+.sep{margin-top:8px}
+.of-n span{flex:none}
+#rc{cursor:default}
+.c-tira{overflow:auto;max-height:100dvh}
+@media (orientation:landscape) and (max-height:540px){
+  .c-etapa{min-height:46px;gap:5px}.c-etapa p{font-size:.85rem}.c-etapa p span{display:none}.c-sig{padding:4px 8px;min-height:46px}.c-etapa .solo{min-height:46px}
+  .c-tira .tile{min-height:46px}#c-bloq{min-height:44px}
+  #c-panel [aria-label="Colocar la foto"]{grid-template-columns:repeat(3,1fr)}
+}
+#oh-msg:empty{min-height:0;margin:6px 0}

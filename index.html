@@ -9,7 +9,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="app-version" content="3.1">
+<meta name="app-version" content="4.0">
 <meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0f1719" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -38,7 +38,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Calco: una hoja con el dibujo de una casa y un lápiz, y el título Dibuja una foto mirando la cámara">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="app.css?r=4a292329">
+<link rel="stylesheet" href="app.css?r=02ee1799">
 </head>
 <body>
 <div id="barra-act" hidden role="status">Actualizando a la versión nueva…</div>
@@ -50,10 +50,11 @@
   <div class="c-top">
     <button class="cbtn" id="c-salir"><span class="ic" aria-hidden="true"></span>Salir</button>
     <span class="c-esp"></span>
+    <button class="cbtn" id="c-nivel" hidden></button>
     <button class="cbtn" id="c-ayuda"><span class="ic" aria-hidden="true"></span>Ayuda</button>
-    <button class="cbtn" id="c-bloq" aria-label="Dibujar: bloquea la foto"><span class="ic" aria-hidden="true"></span>Dibujar</button>
   </div>
   <div class="c-aviso" id="c-aviso" hidden role="alert"></div>
+  <div class="c-mov" id="c-mov" hidden role="alert"></div>
   <div class="c-panel" id="c-panel"></div>
   <div class="c-tira" id="c-tira" hidden role="region" aria-label="Dibujando, foto bloqueada"></div>
   <p class="c-rec" id="c-rec" hidden><span aria-hidden="true"></span>Grabando vídeo</p>
@@ -61,7 +62,7 @@
 </section>
 <div id="sheet" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="lineas.js?r=4a292329"></script>
-<script src="app.js?r=4a292329"></script>
+<script src="lineas.js?r=02ee1799"></script>
+<script src="app.js?r=02ee1799"></script>
 </body>
 </html>

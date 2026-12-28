@@ -1,8 +1,16 @@
 /* Calco · Dibuja una foto mirando la cámara. © 2026 Carlos Moreno Otto. Todos los derechos reservados. */
 "use strict";
-const VERSION = "3.1";
+const VERSION = "4.0";
 // La más nueva arriba; frases cortas con un emoji delante.
 const NOVEDADES = [
+  ["4.0", [
+    "✨ Más sencilla: al colocar la foto solo queda a la vista lo de colocar. Lo demás está en «Más», ordenado, y no se ha quitado nada.",
+    "✏️ Se dibuja por etapas: «1 de 4 · Encaje» y «Siguiente», de las líneas grandes a las sombras. En las sombras puedes ver las aguadas de una en una.",
+    "▦ Un solo «Tu hoja»: qué papel tienes y qué parte de la foto dibujas. Desde ahí se marcan las esquinas, y «Buscar mi hoja» las propone.",
+    "✏️ Si abres una plantilla o un dibujo de líneas, sale una línea por trazo y no dos. También en el SVG para la Cricut.",
+    "📷 «Nivel» para poner el móvil paralelo a la mesa, aviso si se inclina mientras dibujas (con el nivel puesto) y «Comparar» para ver tu dibujo y la foto al terminar.",
+    "🔒 Si el móvil cierra la app a mitad de dibujo, vuelves donde estabas, también con el vídeo. Y puedes guardar una copia de tus fotos para pasarlas a otro aparato."
+  ]],
   ["3.1", [
     "✨ Líneas de perspectiva: horizonte y uno o dos puntos de fuga sobre la foto. Están en «Más».",
     "▦ «Esquinas», rehecha: marcas las cuatro esquinas de tu hoja y la foto se coloca dentro sin estirarse. Al moverla o cambiar su tamaño, sigue en perspectiva y en centímetros.",
@@ -100,7 +108,10 @@ const IC = {
   fijar: SV('<path d="M9 3h6l-1 6 3 4H7l3-4zM12 13v8"/>'),
   mesa: SV('<rect x="3" y="12" width="18" height="7" rx="2"/><path d="M8 8l-1-3M12 7V4M16 8l1-3"/>'),
   fuga: SV('<path d="M2 11h20"/><path d="M12 11L3 4M12 11l9-7M12 11L3 20M12 11l9 9" stroke-width="1.4"/><circle cx="12" cy="11" r="2.2"/>'),
-  x: SV('<path d="M6 6l12 12M18 6L6 18"/>')
+  x: SV('<path d="M6 6l12 12M18 6L6 18"/>'),
+  hoja: SV('<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
+  comparar: SV('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/><path d="M6 15l3-4 3 4M15 10h3M15 13h3"/>'),
+  nivel: SV('<rect x="2.5" y="8" width="19" height="8" rx="4"/><path d="M9 8v8M15 8v8"/><circle cx="12" cy="12" r="1.6"/>')
 };
 const ico = k => `<span class="ic" aria-hidden="true">${IC[k] || ""}</span>`;
 
@@ -122,13 +133,20 @@ const VISTAS = [
   ["lapiz", "A lápiz", "Las líneas con su sombra, como un dibujo.", { modo: "lapiz", detalle: 5, grosor: 2 }],
   ["sombras", "Sombras", "La foto en pocos tonos, para sombrear o dar aguadas.", { modo: "manchas", tonos: 3, suave: 3 }]
 ];
+// El recorrido al dibujar, con lo que hay que hacer en cada etapa. «Foto» y «A lápiz» son para mirar y van aparte
+const RECORRIDO = [["encaje", "Solo las líneas grandes."], ["contornos", "Las formas principales."], ["detalle", "Ventanas, rejas y adornos."], ["sombras", "Los tonos, de claro a oscuro."]];
+// Un dibujo de líneas (una plantilla) no tiene etapas: solo sus líneas
+const recorrido = () => A.lineal ? [["contornos", "Una línea por cada trazo."]] : RECORRIDO;
+const nomVista = (k, lineal) => lineal && k === "contornos" ? "Líneas" : vistaDe(k)[1];
+const vistasDe = () => A.lineal ? VISTAS.filter(v => v[0] !== "encaje" && v[0] !== "detalle") : VISTAS;
+const paramsDe = () => (PARAMS[A.modo] || []).filter(p => !(A.lineal && A.modo === "contorno" && p[0] === "detalle"));
 const vistaDe = k => VISTAS.find(v => v[0] === k) || VISTAS[2];
 const VISTA_MODO = { foto: "foto", lapiz: "lapiz", contorno: "contornos", manchas: "sombras" };
 const REJILLAS_CM = [0, 1, 2, 5];
 const OPS = { foto: 50, lapiz: 85, contorno: 85, manchas: 60 };
 const DIN = [["A5", 14.8, 21], ["A4", 21, 29.7], ["A3", 29.7, 42]];
 const cm = v => String(Math.round(v * 10) / 10).replace(".", ",");
-const HOJAS = [["toda", "Toda la foto", 0], ["vertical", "Vertical (A4, A5)", 1 / Math.SQRT2], ["apaisada", "Apaisada (A4, A5)", Math.SQRT2], ["cuadrada", "Cuadrada", 1]];
+const HOJAS = ["toda", "vertical", "apaisada", "cuadrada"];
 const MAX_FOTOS = 6;
 const PREF0 = store.get("calco-pref", {}) || {};
 function leePref() {
@@ -139,6 +157,7 @@ function leePref() {
     ops: Object.fromEntries(Object.keys(OPS).map(k => [k, num(p.ops && p.ops[k], k === "foto" ? num(p.op, OPS.foto, 5, 100) : OPS[k], 5, 100)])),
     color: COLORES.some(c => c[0] === p.color2) ? p.color2 : "doble",
     panel: p.panel !== false,
+    nivel: p.nivel === true,
     cam: typeof p.cam === "string" ? p.cam : "",
     ejemplo: (p.ejemplo && typeof p.ejemplo === "object") ? p.ejemplo : null
   };
@@ -158,14 +177,16 @@ mqDark.addEventListener && mqDark.addEventListener("change", applyLook);
 applyLook();
 
 /* ===================== FOTOS GUARDADAS (IndexedDB) ===================== */
-const DB = {
+const creaDB = (base, alm) => ({
   db: null,
-  abrir() { return new Promise(res => { try { const r = indexedDB.open("calco", 1); r.onupgradeneeded = () => r.result.createObjectStore("fotos"); r.onsuccess = () => { this.db = r.result; res(true); }; r.onerror = () => res(false); } catch (e) { res(false); } }); },
-  op(modo, fn) { return new Promise(res => { if (!this.db) return res(null); try { const st = this.db.transaction("fotos", modo).objectStore("fotos"); const q = fn(st), tx = st.transaction; if (modo === "readwrite") { tx.oncomplete = () => res(true); tx.onabort = tx.onerror = () => res(null); } else { q.onsuccess = () => res(q.result == null ? null : q.result); q.onerror = () => res(null); } } catch (e) { res(null); } }); },
+  abrir() { return new Promise(res => { try { const r = indexedDB.open(base, 1); r.onupgradeneeded = () => r.result.createObjectStore(alm); r.onsuccess = () => { this.db = r.result; res(true); }; r.onerror = () => res(false); } catch (e) { res(false); } }); },
+  op(modo, fn) { return new Promise(res => { if (!this.db) return res(null); try { const st = this.db.transaction(alm, modo).objectStore(alm); const q = fn(st), tx = st.transaction; if (modo === "readwrite") { tx.oncomplete = () => res(true); tx.onabort = tx.onerror = () => res(null); } else { q.onsuccess = () => res(q.result == null ? null : q.result); q.onerror = () => res(null); } } catch (e) { res(null); } }); },
   put(k, v) { return this.op("readwrite", s => s.put(v, k)); },
   del(k) { return this.op("readwrite", s => s.delete(k)); },
-  todas() { return new Promise(res => { if (!this.db) return res([]); const out = []; try { const q = this.db.transaction("fotos", "readonly").objectStore("fotos").openCursor(); q.onsuccess = () => { const c = q.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); }; q.onerror = () => res(out); } catch (e) { res(out); } }); }
-};
+  todas() { return new Promise(res => { if (!this.db) return res([]); const out = []; try { const q = this.db.transaction(alm, "readonly").objectStore(alm).openCursor(); q.onsuccess = () => { const c = q.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); }; q.onerror = () => res(out); } catch (e) { res(out); } }); },
+  vacia() { return this.op("readwrite", s => s.clear()); }
+});
+const DB = creaDB("calco", "fotos"), DV = creaDB("calco-video", "imagenes"); // las fotos y, aparte, las imágenes del vídeo
 // Guarda una ficha; si no se puede (sin sitio, navegación privada), lo dice una vez por foto
 const SIN_GUARDAR = new Set(); let pedidoSitio = false;
 async function guardaFicha(f) {
@@ -182,11 +203,13 @@ let FOTOS = [];            // las fotos guardadas, la más reciente primero
 const MINI = new Map();    // id → dirección de la miniatura
 function nuevaFicha(id, nombre, blob) {
   return { id, nombre, fecha: Date.now(), blob, tr: null, vista: "contornos", modo: "contorno", detalle: 5, grosor: 2, tonos: 3, suave: 3, aj: {}, recorte: null, hoja: "toda",
-    espejo: false, grid: 0, gcm: 0, marcas: false, zoom: 0, esq: null, papel: null, vp: null, enMesa: false, otro: null, persp: null, goma: [], ancho: 0, fija: false };
+    espejo: false, grid: 0, gcm: 0, marcas: false, zoom: 0, esq: null, papel: null, vp: null, enMesa: false, otro: null, persp: null, goma: [], ancho: 0, fija: false,
+    lineal: undefined, empezada: false, etapa: "encaje", capa: 0, pap: null, mini: null };
 }
 const esNum = v => typeof v === "number" && isFinite(v);
 const limpiaTr = t => t && typeof t === "object" ? { x: num(t.x, 0, -1e4, 1e4), y: num(t.y, 0, -1e4, 1e4), s: num(t.s, 1, 0.0005, 20), r: num(t.r, 0, -1e3, 1e3) } : null;
 const limpiaPapel = p => p && Array.isArray(p.q) && p.q.length === 4 && p.q.every(z => Array.isArray(z) && z.length === 2 && z.every(esNum)) && p.a > 0 && p.b > 0 ? { q: p.q.map(z => [...z]), t: String(p.t || "otra"), a: num(p.a, 21, 1, 500), b: num(p.b, 29.7, 1, 500) } : null;
+const limpiaPap = p => p && p.a > 0 && p.b > 0 ? { t: DIN.some(d => d[0] === p.t) ? p.t : "otra", a: num(p.a, 21, 1, 500), b: num(p.b, 29.7, 1, 500), ap: p.ap === true } : null;
 const limpiaVp = v => v && v.w > 0 && v.h > 0 && [v.w, v.h, v.a, v.cw, v.ch].every(esNum) ? { w: v.w, h: v.h, a: v.a, cw: v.cw, ch: v.ch } : null;
 const limpiaSitio = o => o && typeof o === "object" ? { tr: limpiaTr(o.tr), papel: limpiaPapel(o.papel), vp: limpiaVp(o.vp) } : null;
 const limpiaPersp = p => p && [1, 2].includes(p.n) && Array.isArray(p.seg) && p.seg.length === 2 && p.seg.every(g => Array.isArray(g) && g.length === 8 && g.every(esNum)) ? { n: p.n, ver: p.ver !== false, seg: p.seg.map(g => [...g]) } : null;
@@ -203,11 +226,13 @@ function limpiaFicha(f) {
     detalle: Math.round(num(f.detalle, d.detalle, 1, 10)), grosor: Math.round(num(f.grosor, d.grosor, 1, 5)),
     tonos: Math.round(num(f.tonos, 3, 2, 5)), suave: Math.round(num(f.suave, 3, 1, 5)),
     recorte: f.recorte && typeof f.recorte === "object" ? { x: num(f.recorte.x, 0, 0, 1), y: num(f.recorte.y, 0, 0, 1), w: num(f.recorte.w, 1, 0.02, 1), h: num(f.recorte.h, 1, 0.02, 1) } : null,
-    hoja: HOJAS.some(h => h[0] === f.hoja) ? f.hoja : "toda",
+    hoja: HOJAS.includes(f.hoja) ? f.hoja : "toda",
     espejo: v("espejo") === true, marcas: v("marcas") === true, grid: REJILLAS.includes(v("grid")) ? v("grid") : 0, gcm: REJILLAS_CM.includes(f.gcm) ? f.gcm : 0, zoom: num(v("zoom"), 0, 0, 100),
     esq: Array.isArray(f.esq) && f.esq.length === 4 && f.esq.every(p => Array.isArray(p) && p.length === 2 && p.every(esNum)) ? f.esq.map(p => [...p]) : null,
     goma: Array.isArray(f.goma) ? f.goma.filter(g => g && esNum(g.r) && Array.isArray(g.p) && g.p.every(esNum)) : [],
-    ancho: num(f.ancho, 0, 0, 500), fija: f.fija === true
+    ancho: num(f.ancho, 0, 0, 500), fija: f.fija === true,
+    lineal: typeof f.lineal === "boolean" ? f.lineal : undefined, empezada: f.empezada !== false, etapa: RECORRIDO.some(x => x[0] === f.etapa) ? f.etapa : RECORRIDO.some(x => x[0] === f.vista) ? f.vista : "encaje",
+    capa: Math.round(num(f.capa, 0, 0, 4)), pap: limpiaPap(f.pap), mini: f.mini instanceof Blob ? f.mini : null
   });
 }
 async function cargaFotos() {
@@ -222,7 +247,18 @@ async function cargaFotos() {
   }
   FOTOS.sort((a, b) => b.fecha - a.fecha);
 }
-function miniatura(f) { if (!MINI.has(f.id)) MINI.set(f.id, URL.createObjectURL(f.blob)); return MINI.get(f.id); }
+function miniatura(f) { if (!MINI.has(f.id)) MINI.set(f.id, URL.createObjectURL(f.mini || f.blob)); return MINI.get(f.id); }
+// Miniatura cuadrada de 192 puntos, para que la portada no cargue las fotos enteras
+function haceMini(img) {
+  const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, l = Math.min(w, h), c = document.createElement("canvas"); c.width = c.height = 192;
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.fillStyle = "#fff"; x.fillRect(0, 0, 192, 192); x.drawImage(img, (w - l) / 2, (h - l) / 2, l, l, 0, 0, 192, 192); return aBlob(c, "image/jpeg", 0.82);
+}
+// Las fotos de versiones anteriores no la tienen: se hace una vez, de una en una
+async function faltanMinis() {
+  let hechas = 0;
+  for (const f of FOTOS.filter(x => !x.mini)) { const u = URL.createObjectURL(f.blob); try { f.mini = await haceMini(await cargaImg(u)); if (FOTOS.includes(f)) { olvidaMini(f.id); await DB.put(f.id, f); hechas++; } } catch (e) {} finally { URL.revokeObjectURL(u); } }
+  if (hechas && !enCalco && $("#sheet").hidden) render();
+}
 function olvidaMini(id) { const u = MINI.get(id); if (u) { URL.revokeObjectURL(u); MINI.delete(id); } }
 // Al borrar la foto que estaba en curso hay que olvidarla; si no, al guardar se volvería a escribir
 async function borraFoto(id) {
@@ -269,8 +305,14 @@ function construyeBase() {
   BASE = c; CAPA = null; RES = null; BASE_ID = A.id + "#" + (++baseN);
   const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, n = c.width * c.height, g = new Float32Array(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = d[j] * 0.299 + d[j + 1] * 0.587 + d[j + 2] * 0.114;
-  GRIS = g; mandaFoto();
+  GRIS = g;
+  if (A.lineal === undefined) { A.lineal = LINEAS.esDibujo(g, c.width, c.height); if (A.lineal) sinEtapas(); }
+  mandaFoto();
 }
+
+// Un dibujo de líneas no tiene Encaje ni Detalle: se queda en «Líneas»
+function sinEtapas() { A.etapa = "contornos"; if (A.vista === "encaje" || A.vista === "detalle") Object.assign(A, { vista: "contornos" }, vistaDe("contornos")[3], A.aj.contornos); }
+function ponLineal(si) { A.lineal = si; if (si) sinEtapas(); else A.etapa = RECORRIDO.some(x => x[0] === A.vista) ? A.vista : "encaje"; RES = null; guardaPronto(); rehaceCapa(); }
 
 /* ----- Las líneas se calculan en segundo plano (trabajo.js) para no parar la pantalla ----- */
 let OBR = null, pidN = 0, calcT = 0;
@@ -287,8 +329,8 @@ function rehaceCapa() {
   const pid = ++pidN; clearTimeout(calcT);
   if (A.modo === "foto") { RES = null; recompone(); estado(""); return; }
   // En los contornos, el grosor solo cambia cómo se pintan: no hace falta volver a calcular
-  if (A.modo === "contorno" && RES && RES.trazos && RES.det === A.detalle && RES.base === BASE_ID) { recompone(); estado(""); return; }
-  const o = { modo: A.modo, detalle: A.detalle, grosor: A.grosor, tonos: A.tonos, suave: A.suave };
+  if (A.modo === "contorno" && RES && RES.trazos && (A.lineal || RES.det === A.detalle) && RES.base === BASE_ID) { recompone(); estado(""); return; }
+  const o = { modo: A.modo, detalle: A.detalle, grosor: A.grosor, tonos: A.tonos, suave: A.suave, eje: A.lineal === true };
   calcT = setTimeout(() => { if (pid === pidN) estado("Calculando las líneas…"); }, 250);
   if (OBR) OBR.postMessage({ tipo: "capa", pid, id: BASE_ID, o });
   else setTimeout(() => { if (pid !== pidN || !window.LINEAS) return; if (LINEAS.id() !== BASE_ID) mandaFoto(); recibe({ data: Object.assign({ pid }, LINEAS.calcula(o)) }); }, 0);
@@ -302,17 +344,21 @@ function recibe(e) {
 let adelantada = "", adelT = 0;
 function adelanta() {
   if (!OBR || adelantada === BASE_ID) return; adelantada = BASE_ID;
-  const id = BASE_ID, cola = VISTAS.filter(v => v[3].modo !== "foto").map(v => Object.assign({ detalle: 5, grosor: 2, tonos: 3, suave: 3 }, v[3], A.aj[v[0]]));
+  const id = BASE_ID, cola = vistasDe().filter(v => v[3].modo !== "foto").map(v => Object.assign({ eje: A.lineal === true, detalle: 5, grosor: 2, tonos: 3, suave: 3 }, v[3], A.aj[v[0]]));
   const uno = () => { if (id !== BASE_ID || !enCalco || !cola.length) return; OBR && OBR.postMessage({ tipo: "capa", calienta: true, id, o: cola.shift() }); adelT = setTimeout(uno, 900); };
   clearTimeout(adelT); adelT = setTimeout(uno, 700);
 }
 function recompone() {
-  CAPA = A.modo === "foto" || !RES ? BASE : conGoma(compone(RES, PREF.color, A.grosor)); CAPA_N++; sucio();
+  CAPA_Z = lupaZ(); CAPA = A.modo === "foto" || !RES ? BASE : conGoma(compone(RES, PREF.color, A.grosor, CAPA_Z)); CAPA_N++; sucio();
 }
+// Con la lupa, las líneas se vuelven a pintar más nítidas y con el mismo grueso en la pantalla que sin ella
+let CAPA_Z = 1;
+const lupaZ = () => LUPA < 1.5 ? 1 : LUPA < 2.5 ? 2 : 3;
+function afinaLupa() { if (RES && RES.trazos && A.modo === "contorno" && lupaZ() !== CAPA_Z) recompone(); }
 // La goma: trazos guardados en medidas de la foto entera, para que sigan valiendo si cambia el recorte
 function conGoma(c) {
   if (!A.goma.length) return c;
-  const x = c.getContext("2d"); x.save(); x.globalCompositeOperation = "destination-out"; x.lineCap = x.lineJoin = "round"; x.strokeStyle = "#000";
+  const x = c.getContext("2d"), k = c.width / BASE.width; x.save(); x.setTransform(k, 0, 0, k, 0, 0); x.globalCompositeOperation = "destination-out"; x.lineCap = x.lineJoin = "round"; x.strokeStyle = "#000";
   for (const g of A.goma) trazoGoma(x, g);
   x.restore(); return c;
 }
@@ -339,11 +385,11 @@ function camino(tz, u) {
 }
 const anchoLinea = (g, u) => [1.1, 1.1, 1.7, 2.4, 3.3, 4.6][g] * u;
 // Pinta lo calculado: líneas (negra, blanca, doble o gris para imprimir) o manchas de gris
-function compone(r, color, grosor) {
+function compone(r, color, grosor, z = 1) {
   if (r.trazos) {
-    const c = document.createElement("canvas"); c.width = r.w; c.height = r.h; const x = c.getContext("2d"), an = anchoLinea(grosor, r.u);
+    const k = z > 1 ? Math.max(1, Math.min(2, Math.sqrt(9e6 / (r.w * r.h)))) : 1, c = document.createElement("canvas"); c.width = Math.round(r.w * k); c.height = Math.round(r.h * k); const x = c.getContext("2d"), an = anchoLinea(grosor, r.u) / z; x.setTransform(k, 0, 0, k, 0, 0);
     const p = r.path || (r.path = new Path2D(camino(r.trazos, r.u))); x.lineCap = x.lineJoin = "round";
-    if (color === "doble") { x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = an + 2.2 * r.u; x.stroke(p); }
+    if (color === "doble") { x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = an + 2.2 * r.u / z; x.stroke(p); }
     x.strokeStyle = color === "blanco" ? "#fff" : color === "gris" ? "#828282" : "#101010"; x.lineWidth = an; x.stroke(p); return c;
   }
   const { w, h } = r, n = w * h, c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -351,6 +397,8 @@ function compone(r, color, grosor) {
   if (r.nivel) {
     const t = r.tonos, m = Math.max(1, t - 2), G = [], AL = [];
     for (let q = 0; q < t; q++) { G[q] = q === t - 1 ? 255 : 20 + q * 100 / m; AL[q] = q === t - 1 ? 0 : 230 - q * 80 / m; }
+    // Una sola aguada: la primera cubre todo menos el blanco del papel; cada una de las siguientes, solo lo más oscuro
+    const ag = A.capa > 0 && A.capa < t ? t - 1 - A.capa : -1; if (ag >= 0) for (let q = 0, g = G[ag]; q < t; q++) { AL[q] = q <= ag ? 200 : 0; G[q] = g; }
     for (let i = 0, j = 0; i < n; i++, j += 4) { const q = r.nivel[i]; d[j] = d[j + 1] = d[j + 2] = G[q]; d[j + 3] = AL[q]; }
   } else {
     const a = r.alfa, hl = r.halo;
@@ -409,19 +457,20 @@ const DIBUJO_COLOCAR = `<svg class="dibujo" viewBox="0 58 360 100" role="img" ar
 const PASOS = `<ol class="steps-list">
   <li><span>Fija el papel a la mesa con cinta de carrocero, para que no se mueva.</span></li>
   <li><span>Apoya el móvil sobre un vaso, unos libros o un trípode, con la cámara de atrás mirando a la hoja, a unos 25 o 35 cm. Que quede quieto.</span></li>
-  <li><span>Elige la foto. Con un dedo la mueves; con dos, cambias su tamaño y la giras. Si la hoja se ve torcida, toca <b>Esquinas</b> y marca las cuatro de tu hoja: la foto se pone en perspectiva dentro.</span></li>
-  <li><span>Toca <b>Dibujar</b>: la foto queda quieta y verás tu mano y el lápiz debajo. Abajo tienes las etapas, «Ver papel», el parpadeo y la lupa.</span></li>
+  <li><span>Elige la foto. Con un dedo la mueves; con dos, cambias su tamaño y la giras. En <b>Tu hoja</b> dices qué papel tienes y, si se ve torcido, marcas sus esquinas: la foto se pone en perspectiva dentro.</span></li>
+  <li><span>Toca <b>Dibujar</b>: la foto queda quieta y verás tu mano y el lápiz debajo. Empieza por el encaje y toca <b>Siguiente</b> cuando lo tengas.</span></li>
 </ol>`;
 const CONSEJOS = `<ul class="consejos">
   <li>Mucha luz, que venga de lado y no deje la sombra del móvil sobre la hoja.</li>
   <li>Ve por <b>etapas</b>: primero el encaje, con las líneas grandes; luego contornos, detalle y sombras.</li>
-  <li>Activa <b>Marcas</b> y marca a lápiz las cuatro cruces en tu papel: si el móvil se mueve, vuelve a encajarlas.</li>
+  <li>Toca <b>Nivel</b>, arriba, y mueve el móvil hasta que la burbuja quede en el centro: así la foto no se deforma y no hace falta marcar las esquinas. Con el nivel puesto, la app avisa si el móvil se inclina mientras dibujas.</li>
+  <li>Activa <b>Más › Marcas</b> y marca a lápiz las cuatro cruces en tu papel: si el móvil se mueve, vuelve a encajarlas.</li>
   <li>Si dibujas edificios, <b>Más › Líneas de perspectiva</b> pone el horizonte y los puntos de fuga sobre la foto.</li>
   <li>Con la <b>lupa</b> se amplían a la vez el papel y la foto: no pierdes el encaje.</li>
   <li>En el iPad, sin cámara: <b>Más › Mesa de luz</b>, y pon el papel encima de la pantalla.</li>
 </ul>`;
 const fecha = t => new Date(t).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
-const nombreVista = f => vistaDe(f.vista)[1];
+const nombreVista = f => nomVista(f.vista, f.lineal);
 function fotoHTML(f, seguir) {
   return `<li><button class="btn ultima ${seguir ? "primary" : ""}" data-abre="${esc(f.id)}"><img src="${miniatura(f)}" alt=""><span>${seguir ? "Seguir con " : ""}${esc(f.nombre)}<small>${f.fija ? "Fijada · " : ""}${fecha(f.fecha)} · ${esc(nombreVista(f))}${f.recorte ? " · recortada" : ""}</small></span></button>
     <button class="btn borra" data-op-foto="${esc(f.id)}" aria-label="Opciones de ${esc(f.nombre)}">${IC.mas}</button></li>`;
@@ -452,7 +501,7 @@ function render(foco) {
 const cv = $("#lienzo"), ctx = cv.getContext("2d"), video = $("#cam"), CAL = $("#calco");
 let W = 0, H = 0, DPR = 1, ANG = 0, STREAM = null, camOK = false, enCalco = false, bloqueado = false, verPapel = false;
 let parpadeo = false, faseOculta = false, parpT = 0, wakeLock = null, pidePinta = false, CAPS = {}, CAMS = [], linterna = false;
-let SUB = "", ESQ_I = 0, ESQ_NUEVA = false, FUGA_I = 0, PUNTA_I = 0, LUPA = 1, LX = 0, LY = 0, MESA = false, ETAPAS_ABIERTAS = false, GOMA_R = 1, HIST = [];
+let COMP = "", SUB = "", ESQ_I = 0, ESQ_NUEVA = false, FUGA_I = 0, PUNTA_I = 0, LUPA = 1, LX = 0, LY = 0, MESA = false, ETAPAS_ABIERTAS = false, GOMA_R = 1, HIST = [];
 const capaEl = $("#capa"), cctx = capaEl.getContext("2d"); let capaN = -1;
 const fitDe = (w, h, W, H) => Math.min(W / w, H / h) * 0.9;
 function fit() { return BASE ? fitDe(BASE.width, BASE.height, W, H) : 1; }
@@ -603,20 +652,20 @@ const puntasPantalla = () => { const M = matriz(); return puntas(FUGA_I).map(p =
 const hojaPantalla = () => A.papel.q.map(([x, y]) => [x + W / 2, y + H / 2]);
 function pinta() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-  const vis = CAPA && enCalco && A && A.tr && !verPapel && !(parpadeo && faseOculta);
+  const vis = CAPA && enCalco && A && A.tr && !verPapel && !(parpadeo && faseOculta && !COMP) && COMP !== "dibujo";
   capaEl.hidden = !(vis && A.papel);
   video.style.transform = LUPA > 1 ? `translate(${LX}px,${LY}px) scale(${LUPA})` : "";
   if (!vis) return;
-  const M = matriz(), I = por(M, aPixel());
+  const M = matriz(), I = por(M, aPixel()), img = COMP === "foto" ? BASE : CAPA, op = COMP === "foto" ? 1 : opac() / 100, clave = COMP === "foto" ? "foto" + BASE_ID : CAPA_N;
   if (A.papel) {
     // En perspectiva: la dibuja el propio navegador, que sabe poner una imagen en perspectiva
-    if (capaN !== CAPA_N) { capaN = CAPA_N; capaEl.width = CAPA.width; capaEl.height = CAPA.height; cctx.drawImage(CAPA, 0, 0); }
+    if (capaN !== clave) { capaN = clave; capaEl.width = img.width; capaEl.height = img.height; capaEl.style.width = BASE.width + "px"; capaEl.style.height = BASE.height + "px"; cctx.drawImage(img, 0, 0); }
     const z = I[8] || 1, m = I.map(v => v / z);
     capaEl.style.transform = `matrix3d(${[m[0], m[3], 0, m[6], m[1], m[4], 0, m[7], 0, 0, 1, 0, m[2], m[5], 0, 1].map(v => +v.toFixed(9)).join(",")})`;
-    capaEl.style.opacity = opac() / 100;
+    capaEl.style.opacity = op;
   } else {
     ctx.setTransform(DPR * I[0], DPR * I[3], DPR * I[1], DPR * I[4], DPR * I[2], DPR * I[5]);
-    ctx.globalAlpha = opac() / 100; ctx.imageSmoothingQuality = "high"; ctx.drawImage(CAPA, 0, 0); ctx.globalAlpha = 1;
+    ctx.globalAlpha = op; ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, 0, 0, BASE.width, BASE.height); ctx.globalAlpha = 1;
   }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   pintaGuias(ctx, (x, y) => aplica(M, x, y));
@@ -632,7 +681,7 @@ function pinta() {
 }
 
 /* ----- Deshacer lo que cambia el encaje (y la goma) ----- */
-const foto1 = () => ({ tr: Object.assign({}, A.tr), papel: A.papel, vp: A.vp, gcm: A.gcm, persp: A.persp, espejo: A.espejo, recorte: A.recorte, hoja: A.hoja, ancho: A.ancho, goma: A.goma });
+const foto1 = () => ({ tr: Object.assign({}, A.tr), papel: A.papel, vp: A.vp, gcm: A.gcm, persp: A.persp, espejo: A.espejo, recorte: A.recorte, hoja: A.hoja, pap: A.pap, ancho: A.ancho, goma: A.goma });
 function anota(f) { ESQ_NUEVA = false; HIST.push(f || foto1()); if (HIST.length > 60) HIST.shift(); $$('[data-acc="deshacer"]').forEach(b => { b.disabled = false; }); }
 function deshace() {
   const f = HIST.pop(); if (!f) return;
@@ -664,17 +713,18 @@ function coloca() {
   sucio(); guardaPronto();
 }
 const tile = (acc, icono, texto, extra = "") => `<button class="cbtn tile" data-acc="${acc}" ${extra}>${ico(icono)}<span>${texto}</span></button>`;
-const vistasHTML = () => `<div class="c-seg vistas" role="group" aria-label="Qué se ve, por etapas">${VISTAS.map(v => `<button data-vista="${v[0]}" aria-pressed="${A.vista === v[0]}">${v[1]}</button>`).join("")}</div>`;
+const vistasHTML = () => `<div class="c-seg vistas" role="group" aria-label="Qué se ve, por etapas">${vistasDe().map(v => `<button data-vista="${v[0]}" aria-pressed="${A.vista === v[0]}">${nomVista(v[0], A.lineal)}</button>`).join("")}</div>`;
 const opHTML = (id, extra = "") => `<div class="c-fila"><label for="${id}">Opacidad</label><input type="range" id="${id}" data-op min="5" max="100" step="1" value="${opac()}" aria-valuetext="Se ve la foto al ${opac()} %"><output class="op-v" for="${id}">${opac()} %</output>${extra}</div>`;
 const gridTile = () => { const q = casillas(); return tile("grid", "rejilla", q ? q.texto : "Cuadrícula", `aria-pressed="${!!q}" ${q ? `aria-label="${q.texto}, cuadrícula"` : ""}`); };
 const marcasTile = () => tile("marcas", "marcas", "Marcas", `aria-pressed="${A.marcas}"`);
 const deshTile = () => tile("deshacer", "deshacer", "Deshacer", HIST.length ? "" : "disabled");
 const listo = tile("listo", "listo", "Listo");
+const botonDibujar = `<button class="cbtn" id="c-bloq" aria-label="Dibujar: la foto deja de moverse">${ico("lapiz")}Dibujar</button>`;
+const nomColor = () => COLORES.find(c => c[0] === PREF.color)[1].replace(/^./, m => m.toUpperCase());
 function panelHTML() {
-  if (!PREF.panel && !SUB) return `<div class="c-mini"><button class="cbtn" data-acc="mostrar" id="c-mostrar" aria-expanded="false">${ico("desplegar")}Mostrar controles</button></div>`;
-  if (SUB === "esq") { const p = A.papel, [w, h] = medidaHoja(); return `<p class="c-txt"><b>Esquinas.</b> Lleva cada círculo a una esquina de tu hoja. La foto se coloca dentro, sin estirarse.</p>
-    <div class="c-seg" role="group" aria-label="Medida de tu hoja">${DIN.map(d => `<button data-papel-t="${d[0]}" aria-pressed="${p.t === d[0]}">${d[0]}</button>`).join("")}<button data-papel-t="otra" aria-pressed="${p.t === "otra"}">${p.t === "otra" ? `${cm(w)} × ${cm(h)} cm` : "Otra"}</button></div>
-    <div class="c-herr">${deshTile()}${tile("enderezar", "recarga", "Quitar", 'aria-label="Quitar las esquinas"')}${listo}</div>`; }
+  if (!PREF.panel && !SUB) return `<div class="c-mini"><button class="cbtn" data-acc="mostrar" id="c-mostrar" aria-expanded="false">${ico("desplegar")}Mostrar controles</button>${botonDibujar}</div>`;
+  if (SUB === "esq") { const p = A.papel, [w, h] = medidaHoja(); return `<p class="c-txt"><b>Esquinas de tu hoja (${p.t === "otra" ? `${cm(w)} × ${cm(h)} cm` : p.t}).</b> Lleva cada círculo a su esquina. La foto se coloca dentro, sin estirarse.</p>
+    <div class="c-herr">${deshTile()}${tile("buscar", "lupa", "Buscar", 'aria-label="Buscar mi hoja en la imagen de la cámara"')}${tile("enderezar", "recarga", "Quitar", 'aria-label="Quitar las esquinas"')}${listo}</div>`; }
   if (SUB === "persp") { const P = A.persp, n = P && P.ver ? P.n : 0; return `<p class="c-txt"><b>Perspectiva.</b> ${n ? "Pon las dos líneas gruesas sobre dos bordes que se alejan juntos, como un alero y un zócalo." : "Elige cuántos puntos de fuga: 1 si miras una calle de frente; 2 si miras una esquina."}</p>
     <div class="c-seg" role="group" aria-label="Puntos de fuga">${["Sin líneas", "1 punto", "2 puntos"].map((t, i) => `<button data-fugas="${i}" aria-pressed="${n === i}">${t}</button>`).join("")}</div>
     ${n === 2 ? `<div class="c-seg" role="group" aria-label="Punto de fuga que se ajusta">${["Ajustar el izquierdo", "Ajustar el derecho"].map((t, i) => `<button data-fuga="${i}" aria-pressed="${FUGA_I === i}">${t}</button>`).join("")}</div>` : ""}
@@ -685,28 +735,40 @@ function panelHTML() {
   if (SUB === "zoom" && CAPS.zoom) { const z = A.zoom || CAPS.zoom.min; return `<div class="c-fila"><label for="c-zoom">Zoom</label><input type="range" id="c-zoom" min="${CAPS.zoom.min}" max="${CAPS.zoom.max}" step="${CAPS.zoom.step || 0.1}" value="${z}"><output id="c-zoom-v" for="c-zoom">${cm(z)}×</output></div>
     <p class="c-txt">Ajústalo antes de encajar la foto: cambia el tamaño del papel en la pantalla.</p><div class="c-herr">${listo}</div>`; }
   if (SUB === "lineas") {
-    const ps = PARAMS[A.modo] || [], col = PREF.color, icCol = col === "doble" ? "lineaDoble" : col === "blanco" ? "lineaBlanca" : "lineaNegra", lin = A.modo === "lapiz" || A.modo === "contorno";
+    const ps = paramsDe(), col = PREF.color, icCol = col === "doble" ? "lineaDoble" : col === "blanco" ? "lineaBlanca" : "lineaNegra", lin = A.modo === "lapiz" || A.modo === "contorno";
     return `${vistasHTML()}<div class="c-params">${ps.map(([k, l, a, b]) => `<div class="c-par" role="group" aria-labelledby="l-${k}"><span class="c-par-l" id="l-${k}">${l}</span>
       <button class="cbtn solo" data-campo="${k}" data-d="-1" aria-label="Menos ${l.toLowerCase()}" ${A[k] <= a ? "disabled" : ""}>−</button>
       <output id="v-${k}" aria-live="polite">${A[k]}</output>
       <button class="cbtn solo" data-campo="${k}" data-d="1" aria-label="Más ${l.toLowerCase()}" ${A[k] >= b ? "disabled" : ""}>+</button></div>`).join("") || `<p class="c-txt">La foto no tiene ajustes. Elige una etapa con líneas.</p>`}</div>
-      <div class="c-herr">${lin ? tile("color", icCol, COLORES.find(c => c[0] === col)[1].replace(/^./, m => m.toUpperCase()), `aria-label="${COLORES.find(c => c[0] === col)[1].replace(/^./, m => m.toUpperCase())}, color de la línea"`) : ""}${ps.length ? tile("goma", "goma", "Goma") : ""}${listo}</div>`;
+      <div class="c-herr">${lin ? tile("color", icCol, nomColor(), `aria-label="${nomColor()}, color de la línea"`) : ""}${A.modo === "contorno" ? tile("lineal", "lineaNegra", "Plantilla", `aria-pressed="${A.lineal === true}" aria-label="Plantilla: la imagen es un dibujo de líneas"`) : ""}${ps.length ? tile("goma", "goma", "Goma") : ""}${listo}</div>`;
   }
+  // Colocar: solo lo de colocar. En la mesa de luz se elige aquí la etapa, porque al dibujar no queda nada a la vista
   return `${opHTML("c-op", `<button class="cbtn solo" data-acc="ocultar" id="c-ocultar" aria-expanded="true" aria-label="Ocultar controles">${ico("plegar")}</button>`)}
-  ${vistasHTML()}
+  ${MESA ? vistasHTML() : ""}
   <div class="c-herr" role="toolbar" aria-label="Colocar la foto">
-    ${deshTile()}${tile("centrar", "centrar", "Centrar")}${tile("girar", "girar", "Girar 90°")}${tile("espejo", "espejo", "Espejo", `aria-pressed="${A.espejo}"`)}${tile("esq", "esquinas", "Esquinas", `aria-pressed="${!!A.papel}" ${MESA ? "disabled" : ""}`)}
-    ${tile("recortar", "recorte", "Tu hoja")}${gridTile()}${marcasTile()}${tile("lineas", "mandos", "Ajustar")}${tile("mas", "mas", "Más")}
-  </div>`;
+    ${deshTile()}${tile("centrar", "centrar", "Centrar")}${tile("girar", "girar", "Girar 90°")}${tile("recortar", "hoja", "Tu hoja", `aria-pressed="${!!(A.papel || A.pap)}"`)}${tile("mas", "mas", "Más")}
+  </div>${botonDibujar}`;
+}
+// La etapa en la que se está, con «Siguiente». Al acabar, comparar
+function etapaHTML() {
+  const R = recorrido(), i = Math.max(0, R.findIndex(x => x[0] === A.etapa)), fuera = A.vista !== R[i][0], n = R.length, sig = R[i + 1];
+  const tit = fuera ? nomVista(A.vista, A.lineal) : (n > 1 ? `${i + 1} de ${n} · ` : "") + nomVista(R[i][0], A.lineal), txt = fuera ? "Solo para mirar." : R[i][1];
+  const der = fuera ? ["volver", "Volver a", nomVista(R[i][0], A.lineal)] : sig ? ["sig", "Siguiente", nomVista(sig[0], A.lineal)] : ["comparar", "Terminado", "Comparar"];
+  return `<div class="c-etapa"><button class="cbtn solo" data-acc="ant" aria-label="Etapa anterior" ${i && !fuera ? "" : "disabled"}>${ico("salir")}</button>
+    <p id="c-etapa-t" aria-live="polite"><b>${tit}</b><span>${txt}</span></p><button class="cbtn c-sig" data-acc="${der[0]}"><span>${der[1]}<small>${der[2]}</small></span></button></div>
+    ${A.vista === "sombras" ? `<div class="c-fila c-agu"><span id="l-agu">Aguada</span><div class="c-seg" role="group" aria-labelledby="l-agu">${Array.from({ length: A.tonos }, (_, k) => `<button data-agu="${k}" aria-pressed="${(A.capa < A.tonos ? A.capa : 0) === k}" ${k ? `aria-label="Aguada ${k}"` : ""}>${k || "Todas"}</button>`).join("")}</div></div>` : ""}`;
 }
 // Dibujando: la foto está quieta y todo lo que se usa sigue a mano
 function tiraHTML() {
   const desb = `<button class="cbtn tile c-desbloq" id="c-desbloq"><span class="anillo" aria-hidden="true"></span>${ico("abierto")}<span>Mantén para desbloquear</span></button>`;
+  const lupa = tile("lupa", "lupa", LUPA > 1 ? `Lupa ${cm(LUPA)}×` : "Lupa", `aria-pressed="${LUPA > 1}"`);
   if (MESA) return `<div class="c-tira-fila">${desb}</div>`; // nada más: la mano se apoya encima de la pantalla
-  return `${opHTML("c-op2")}
-    ${ETAPAS_ABIERTAS ? `${vistasHTML()}<div class="c-tira-fila">${gridTile()}${marcasTile()}${tile("lineas2", "lapiz", "Línea", `aria-label="Línea ${COLORES.find(c => c[0] === PREF.color)[1]}"`)}${A.persp ? tile("fugas", "fuga", "Fugas", `aria-pressed="${A.persp.ver}" aria-label="Fugas, líneas de perspectiva"`) : ""}${tile("video", "video", "Vídeo", `aria-pressed="${VID.on}"`)}</div>` : ""}
-    <div class="c-tira-fila">${tile("etapas", "etapas", "Etapas", `aria-expanded="${ETAPAS_ABIERTAS}"`)}${tile("papel", "ojo", "Ver papel", 'data-papel aria-pressed="false" title="Mantén pulsado para ver tu papel"')}
-    ${tile("parp", "parpadeo", "Parpadeo", `aria-pressed="${parpadeo}"`)}${tile("lupa", "lupa", LUPA > 1 ? `Lupa ${cm(LUPA)}×` : "Lupa", `aria-pressed="${LUPA > 1}"`)}${desb}</div>`;
+  if (COMP) return `<p class="c-txt"><b>Comparar.</b> La imagen de tu dibujo está parada.</p><div class="c-seg" role="group" aria-label="Qué se ve al comparar">${[["dibujo", "Tu dibujo"], ["dos", "Los dos"], ["foto", "La foto"]].map(([k, t]) => `<button data-comp="${k}" aria-pressed="${COMP === k}">${t}</button>`).join("")}</div>
+    <div class="c-tira-fila">${lupa}${tile("seguir", "lapiz", "Seguir", `aria-label="Seguir dibujando"`)}${desb}</div>`;
+  return `${opHTML("c-op2")}${etapaHTML()}
+    ${ETAPAS_ABIERTAS ? `<div class="c-tira-fila c-ayudas">${tile("parp", "parpadeo", "Parpadeo", `aria-pressed="${parpadeo}"`)}${gridTile()}${marcasTile()}${tile("lineas2", "lineaDoble", nomColor(), `aria-label="${nomColor()}, color de la línea"`)}${tile("alapiz", "lapiz", "A lápiz", `aria-pressed="${A.vista === "lapiz"}"`)}${A.persp ? tile("fugas", "fuga", "Fugas", `aria-pressed="${A.persp.ver}" aria-label="Fugas, líneas de perspectiva"`) : ""}${tile("video", "video", "Vídeo", `aria-pressed="${VID.on}"`)}${tile("comparar", "comparar", "Comparar")}</div>` : ""}
+    <div class="c-tira-fila">${tile("papel", "ojo", "Ver papel", 'data-papel aria-pressed="false" title="Mantén pulsado para ver tu papel"')}${tile("verfoto", "foto", "Ver foto", `aria-pressed="${A.vista === "foto"}"`)}
+    ${lupa}${tile("etapas", "mandos", "Ayudas", `aria-expanded="${ETAPAS_ABIERTAS}"`)}${desb}</div>`;
 }
 function pintaPanel(foco) {
   const p = bloqueado ? $("#c-tira") : $("#c-panel"); p.innerHTML = bloqueado ? tiraHTML() : panelHTML();
@@ -727,18 +789,19 @@ function migraEsq() {
 }
 async function abreCalco(mesa) {
   if (!BASE) return; MESA = mesa === true;
-  sitioMesa(); enCalco = true; bloqueado = false; verPapel = false; SUB = ""; HIST = []; LUPA = 1; LX = LY = 0; ETAPAS_ABIERTAS = false; $("#c-tira").hidden = true;
+  sitioMesa(); enCalco = true; bloqueado = false; verPapel = false; SUB = ""; HIST = []; LUPA = 1; LX = LY = 0; COMP = ""; ETAPAS_ABIERTAS = false; $("#c-tira").hidden = true; $("#c-mov").hidden = true;
   document.body.classList.add("calcando"); CAL.hidden = false; CAL.classList.remove("bloqueado"); colorBarra(true);
   if (!history.state || !history.state.calco) history.pushState({ calco: 1 }, "");
   mide(false); migraEsq(); pintaPanel();
   if (!A.tr) { A.tr = { x: 0, y: 0, s: 1, r: 0 }; coloca(); }
   rehaceCapa(); sucio();
   $("#c-salir").focus({ preventScroll: true });
+  if (PREF.nivel) enciendeSensor(false); pintaNivel();
   await enciendeCam(); pideWake();
 }
 function cierraCalco(desdeHistoria) {
   if (!enCalco) return;
-  dejaEsq(); enCalco = false; paraVideo(); paraCam(); sueltaWake(); paraParpadeo(); guardaYa(); colorBarra(false);
+  dejaEsq(); apunta(false); enCalco = false; COMP = ""; LUPA = 1; $("#c-mov").hidden = true; paraVideo(); paraCam(); sueltaWake(); paraParpadeo(); guardaYa(); colorBarra(false);
   CAL.hidden = true; document.body.classList.remove("calcando"); $("#c-aviso").hidden = true; estado("");
   if (!desdeHistoria && history.state && history.state.calco) history.back();
   render(); const b = $(`[data-abre="${A && A.id}"]`) || $("#p-foto"); b && b.focus();
@@ -749,6 +812,7 @@ function cierraCalco(desdeHistoria) {
 let encendiendo = false, reintentos = 0;
 async function enciendeCam() {
   if (encendiendo) return; encendiendo = true;
+  if (COMP) { COMP = ""; pintaPanel(); } // la imagen parada se pierde al encender la cámara
   paraCam(); camOK = false; CAL.classList.remove("sin-cam"); CAL.classList.toggle("mesa", MESA);
   if (MESA) { CAL.classList.add("sin-cam"); $("#c-aviso").hidden = true; estado(""); encendiendo = false; return; }
   try {
@@ -804,13 +868,76 @@ function marcaPulsados() {
   $$(".op-v").forEach(o => { o.textContent = opac() + " %"; });
 }
 function bloquea(si) {
-  dejaEsq();
+  dejaEsq(); if (COMP) { COMP = ""; video.play().catch(() => {}); }
+  // La primera vez se empieza por el encaje (si no se ha elegido otra cosa)
+  if (si && !A.empezada) { A.empezada = true; if (!A.lineal && A.vista === "contornos" && !MESA) cambiaVista("encaje"); guardaPronto(); }
+  if (si && PREF.nivel) enciendeSensor(true);
+  SEN.ref = null; SEN.desde = Date.now(); SEN.malo = 0; $("#c-mov").hidden = true;
   bloqueado = si; SUB = ""; LUPA = 1; LX = LY = 0; const seguia = VID.on; if (!si && seguia) { paraVideo(); VID.pausa = true; }
-  CAL.classList.toggle("bloqueado", si); $("#c-tira").hidden = !si;
+  afinaLupa(); CAL.classList.toggle("bloqueado", si); $("#c-tira").hidden = !si;
   punteros.clear(); gesto = null; pintaPanel(); marcaPulsados(); sucio();
   if (si && VID.pausa && !MESA) { VID.pausa = false; VID.on = true; imagenVideo(); pintaPanel(); }
-  if (si) { $("#c-desbloq").focus({ preventScroll: true }); toast(MESA ? "Pon el papel encima de la pantalla y dibuja." : "La foto ya no se mueve. A dibujar."); }
-  else { if (parpadeo) { paraParpadeo(); sucio(); } $("#c-bloq").focus({ preventScroll: true }); toast(seguia ? "Desbloqueada. El vídeo sigue cuando vuelvas a «Dibujar»." : "Desbloqueada: puedes mover la foto."); }
+  apunta(si);
+  if (si) { $("#c-desbloq").focus({ preventScroll: true }); toast(MESA ? "Pon el papel encima de la pantalla y dibuja." : "La foto ya no se mueve. Dibuja y toca «Siguiente» al acabar cada etapa."); }
+  else { if (parpadeo) { paraParpadeo(); sucio(); } $("#c-bloq") && $("#c-bloq").focus({ preventScroll: true }); toast(seguia ? "Desbloqueada. El vídeo sigue cuando vuelvas a «Dibujar»." : "Desbloqueada: puedes mover la foto."); }
+}
+
+/* ----- Seguir donde estabas: si el sistema cierra la app dibujando, al abrirla se vuelve a la misma foto ----- */
+function apunta(si) { const d = store.get("calco-dibujando", null); store.set("calco-dibujando", si ? { id: A.id, mesa: MESA, t: Date.now(), n: d && d.id === A.id ? d.n || 0 : 0 } : null); }
+async function sigueDibujando() {
+  const d = store.get("calco-dibujando", null); if (!d || enCalco || !$("#sheet").hidden) return false;
+  // Pasadas doce horas ya no viene a cuento; y si abrirla la ha cerrado dos veces seguidas, no se insiste
+  if (!(Date.now() - d.t < 432e5) || d.n > 1 || (d.id !== "ejemplo" && !FOTOS.some(f => f.id === d.id))) { store.set("calco-dibujando", null); return false; }
+  store.set("calco-dibujando", Object.assign(d, { n: (d.n || 0) + 1 }));
+  if (d.id === "ejemplo") abreEjemplo(d.mesa); else await abreGuardada(d.id, d.mesa);
+  if (!enCalco) return false;
+  bloquea(true); toast("Sigues donde estabas."); setTimeout(() => { const e = store.get("calco-dibujando", null); if (e) store.set("calco-dibujando", Object.assign(e, { n: 0 })); }, 15000);
+  return true;
+}
+
+/* ----- Comparar: se para la imagen de la cámara y se alterna con la foto ----- */
+function compara(k) {
+  if (!k) { COMP = ""; video.play().catch(() => {}); pintaPanel('[data-acc="etapas"]'); sucio(); return; }
+  if (!COMP) { if (!camOK) { toast("Para comparar hace falta la cámara encendida."); return; } video.pause(); if (parpadeo) paraParpadeo(); }
+  COMP = k; pintaPanel(`[data-comp="${k}"]`); sucio();
+}
+
+/* ----- Nivel y aviso de que el móvil se ha movido (sensor de inclinación) ----- */
+const SEN = { on: false, visto: false, v: null, ref: null, malo: 0, desde: 0, t: 0 };
+const pideSensor = () => !!(window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission); // el iPhone, el iPad y Chrome piden permiso, y solo al tocar
+async function enciendeSensor(toque) {
+  if (SEN.on) return true; if (!window.DeviceOrientationEvent) return false;
+  try { if (pideSensor() && (!toque || await DeviceOrientationEvent.requestPermission() !== "granted")) return false; } catch (e) { return false; }
+  if (!SEN.on) { SEN.on = true; addEventListener("deviceorientation", orienta); } return true;
+}
+const entre = (a, b) => Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1)) * 180 / Math.PI;
+function orienta(e) {
+  if (typeof e.beta !== "number" || typeof e.gamma !== "number") return;
+  // Hacia dónde mira la pantalla: [0, 0, 1] es tumbado y plano. Suavizado, que el sensor tiembla
+  const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180, n = [Math.cos(b) * Math.sin(g), -Math.sin(b), Math.cos(b) * Math.cos(g)], o = SEN.v || n, v = o.map((x, i) => x * 0.8 + n[i] * 0.2), L = Math.hypot(...v) || 1;
+  SEN.v = v.map(x => x / L); SEN.visto = true; if (!enCalco) return; const t = Date.now();
+  if (bloqueado && !MESA) {
+    if (!SEN.ref) { if (t - SEN.desde > 1500) SEN.ref = SEN.v; return; }
+    if (entre(SEN.v, SEN.ref) > 1.5) { if (!SEN.malo) SEN.malo = t; else if (t - SEN.malo > 800 && $("#c-mov").hidden) avisaMovido(); } else SEN.malo = 0;
+  } else if (t - SEN.t > 80) { SEN.t = t; pintaNivel(); }
+}
+function avisaMovido() {
+  const m = $("#c-mov"); m.innerHTML = `<p><b>Parece que el móvil se ha movido.</b> ${A.marcas ? "Mira si las cruces siguen sobre las de tu papel; si no, desbloquea y vuelve a encajar la foto." : "Mira si las líneas siguen sobre tu dibujo; si no, desbloquea y vuelve a encajar la foto."}</p><button class="cbtn" data-acc="movido">Entendido</button>`; m.hidden = false;
+}
+function pintaNivel() {
+  const b = $("#c-nivel"), ve = PREF.nivel && SEN.on && SEN.visto && SEN.v; b.hidden = MESA || !window.DeviceOrientationEvent; b.setAttribute("aria-pressed", String(!!ve));
+  if (!ve) { if (b.dataset.k !== "no") { b.dataset.k = "no"; b.innerHTML = ico("nivel") + "Nivel"; b.setAttribute("aria-label", "Nivel: ver si el móvil está paralelo a la mesa"); } return; }
+  const gr = Math.min(90, Math.round(entre(SEN.v, [0, 0, 1]) * 2) / 2), plano = gr <= 1.5, a = -ANG * Math.PI / 180, x = -SEN.v[0], y = SEN.v[1], k = Math.min(7.5, Math.hypot(x, y) * 45) / (Math.hypot(x, y) || 1), px = (x * Math.cos(a) - y * Math.sin(a)) * k, py = (x * Math.sin(a) + y * Math.cos(a)) * k;
+  const tx = plano ? "Plano" : cm(Math.round(gr)) + "°"; b.dataset.k = "si"; b.classList.toggle("plano", plano);
+  if (!b.querySelector(".burb")) b.innerHTML = `<svg class="burb" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="11.5"/><circle cx="13" cy="13" r="4.6"/><circle class="b" r="3.6"/></svg><span></span>`;
+  const c = b.querySelector(".b"); c.setAttribute("cx", (13 + px).toFixed(1)); c.setAttribute("cy", (13 + py).toFixed(1));
+  if (b.lastChild.textContent !== tx) { b.lastChild.textContent = tx; b.setAttribute("aria-label", plano ? "Plano. Nivel, el móvil está paralelo a la mesa" : `${tx} Nivel, inclinación del móvil`); }
+}
+async function cambiaNivel() {
+  if (PREF.nivel && SEN.on && SEN.visto) { PREF.nivel = false; savePref(); pintaNivel(); return; }
+  const ok = await enciendeSensor(true); PREF.nivel = ok; savePref();
+  if (!ok) { toast("No hay permiso para el sensor de inclinación. Cierra la app, ábrela otra vez y acepta."); return; }
+  setTimeout(() => { pintaNivel(); if (!SEN.visto) { PREF.nivel = false; savePref(); toast("Este aparato no tiene sensor de inclinación."); } else toast("Mueve el móvil hasta que la burbuja quede en el centro."); }, 500);
 }
 
 /* ----- Gestos: un dedo mueve; dos cambian el tamaño y giran ----- */
@@ -853,16 +980,21 @@ function mueveEsq(i, q0, dx, dy) {
 // Al entrar en «Esquinas» por primera vez: una hoja en medio de la pantalla, con la foto dentro
 function empiezaEsq() {
   ESQ_NUEVA = false; if (A.papel) return;
-  anota(); const z = zona(), r = A.tr.r, ap = (Math.abs(Math.sin(r)) < 0.7) === (BASE.width >= BASE.height), d = DIN[1], w = ap ? d[2] : d[1], h = ap ? d[1] : d[2], k = Math.min((z.x1 - z.x0) / w, (z.y1 - z.y0) / h) * 0.8;
+  anota(); const z = zona(), r = A.tr.r, ap = (Math.abs(Math.sin(r)) < 0.7) === (BASE.width >= BASE.height), P = A.pap, d = P ? [P.t, P.a, P.b] : DIN[1], ho = P ? P.ap : ap, w = ho ? d[2] : d[1], h = ho ? d[1] : d[2], k = Math.min((z.x1 - z.x0) / w, (z.y1 - z.y0) / h) * 0.8;
   const cx = (z.x0 + z.x1) / 2 - W / 2, cy = (z.y0 + z.y1) / 2 - H / 2;
-  A.papel = { q: ESQ0.map(([u, v]) => [cx + (u - 0.5) * w * k, cy + (v - 0.5) * h * k]), t: "A4", a: d[1], b: d[2] };
+  A.papel = { q: ESQ0.map(([u, v]) => [cx + (u - 0.5) * w * k, cy + (v - 0.5) * h * k]), t: d[0], a: d[1], b: d[2] };
   if (A.grid && !A.gcm) A.gcm = 2;
   A.tr = Object.assign({}, A.tr, { r: Math.round(r / (Math.PI / 2)) * (Math.PI / 2) }); coloca(); ESQ_NUEVA = true;
 }
-function ponHoja(t, a, b) { anota(); A.papel = Object.assign({}, A.papel, { t, a: Math.min(a, b), b: Math.max(a, b) }); ESQ_NUEVA = false; coloca(); guardaPronto(); pintaPanel(`[data-papel-t="${t}"]`); sucio(); }
-function abreOtraHoja() {
-  const [w, h] = medidaHoja();
-  openSheet("Medida de tu hoja", `<p class="hint">Mide el papel o la página del cuaderno.</p><div class="of-n"><label for="oh-a">Ancho en cm</label><input id="oh-a" type="text" inputmode="decimal" maxlength="5" value="${cm(w)}"></div><div class="of-n"><label for="oh-b">Alto en cm</label><input id="oh-b" type="text" inputmode="decimal" maxlength="5" value="${cm(h)}"></div><p class="estado" id="oh-msg" role="status"></p>`, `<button class="btn primary block" id="oh-ok">Aplicar</button>`);
+// Propone las cuatro esquinas buscando una hoja clara en la imagen de la cámara
+function buscaHoja() {
+  const vw = video.videoWidth, vh = video.videoHeight; if (!camOK || !vw) { toast("Para buscar la hoja hace falta la cámara encendida."); return; }
+  const k = 480 / Math.max(vw, vh), w = Math.round(vw * k), h = Math.round(vh * k), c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.drawImage(video, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, G = new Float32Array(w * h); for (let i = 0, j = 0; i < G.length; i++, j += 4) G[i] = d[j] * 0.299 + d[j + 1] * 0.587 + d[j + 2] * 0.114;
+  // La imagen de la cámara llena la pantalla recortándose
+  const z = Math.max(W / vw, H / vh) / k, q0 = LINEAS.hoja(G, w, h), q = q0 && q0.map(([a, b]) => [(a - w / 2) * z, (b - h / 2) * z]);
+  if (!q || !convexo(q)) { toast("No encuentro una hoja clara entera. Lleva tú los círculos a las esquinas."); return; }
+  anota(); A.papel = Object.assign({}, A.papel, { q }); coloca(); pintaPanel('[data-acc="buscar"]'); toast("Comprueba las esquinas y corrige la que haga falta.");
 }
 /* ----- Mover las puntas de las líneas de perspectiva ----- */
 function muevePunta(i, g0, du, dv) {
@@ -907,7 +1039,7 @@ cv.addEventListener("pointermove", e => {
 });
 const finPuntero = e => {
   if (!punteros.has(e.pointerId)) return; punteros.delete(e.pointerId);
-  if (bloqueado) { iniGesto(); if (!punteros.size) { const b = $('#c-tira [data-acc="lupa"]'); if (b) { b.setAttribute("aria-pressed", String(LUPA > 1)); b.lastElementChild.textContent = LUPA > 1 ? `Lupa ${cm(LUPA)}×` : "Lupa"; } } return; }
+  if (bloqueado) { iniGesto(); if (!punteros.size) { const b = $('#c-tira [data-acc="lupa"]'); if (b) { b.setAttribute("aria-pressed", String(LUPA > 1)); b.lastElementChild.textContent = LUPA > 1 ? `Lupa ${cm(LUPA)}×` : "Lupa"; } afinaLupa(); } return; }
   if (!punteros.size) {
     if (antesG && (JSON.stringify(antesG.tr) !== JSON.stringify(A.tr) || antesG.papel !== A.papel || antesG.persp !== A.persp || antesG.goma !== A.goma)) { anota(antesG); guardaPronto(); if (SUB) pintaPanel(); }
     antesG = esqG = gomaG = puntaG = null;
@@ -960,8 +1092,8 @@ function cambiaModo(o, foco) { Object.assign(A, o); guardaPronto(); rehaceCapa()
 const ajustes1 = () => ({ detalle: A.detalle, grosor: A.grosor, tonos: A.tonos, suave: A.suave });
 // Cambia de etapa sin mover la foto; cada etapa recuerda los ajustes que se le hayan hecho
 function cambiaVista(k, foco) {
+  if (recorrido().some(x => x[0] === k)) A.etapa = k;
   A.aj = Object.assign({}, A.aj, { [A.vista]: ajustes1() });
-  if (bloqueado && H < 700) ETAPAS_ABIERTAS = false; // en pantallas pequeñas se recoge para ver el dibujo
   cambiaModo(Object.assign({ vista: k }, vistaDe(k)[3], A.aj[k]), foco); marcaPulsados();
 }
 function accion(acc, b) {
@@ -970,25 +1102,33 @@ function accion(acc, b) {
     case "ayuda": abreAyuda(); break;
     case "bloq": bloquea(true); break;
     case "deshacer": deshace(); break;
-    case "listo": { const k = { esq: "esq", persp: "mas" }[SUB] || "lineas"; dejaEsq(); sub("", `[data-acc="${k}"]`); } break;
-    case "esq": empiezaEsq(); sub("esq"); cv.focus({ preventScroll: true }); break;
-    case "enderezar": anota(); A.papel = null; ESQ_NUEVA = false; coloca(); sub("", '[data-acc="esq"]'); break;
+    case "listo": { const k = SUB === "esq" ? "recortar" : "mas"; dejaEsq(); sub("", `[data-acc="${k}"]`); } break;
+    case "buscar": buscaHoja(); break;
+    case "nivel": cambiaNivel(); break;
+    case "movido": $("#c-mov").hidden = true; SEN.ref = null; SEN.malo = 0; SEN.desde = Date.now(); break;
+    case "sig": case "ant": { const R = recorrido(), n = R[R.findIndex(x => x[0] === A.etapa) + (acc === "sig" ? 1 : -1)]; if (n) cambiaVista(n[0], `.c-etapa [data-acc="${acc}"]:not(:disabled),.c-etapa .c-sig`); break; }
+    case "volver": cambiaVista(A.etapa, ".c-sig"); break;
+    case "verfoto": case "alapiz": { const k = acc === "verfoto" ? "foto" : "lapiz"; cambiaVista(A.vista === k ? A.etapa : k, `[data-acc="${acc}"]`); break; }
+    case "comparar": compara("dos"); break;
+    case "seguir": compara(""); break;
+    case "lineal": ponLineal(!A.lineal); pintaPanel('[data-acc="lineal"]'); toast(A.lineal ? "Plantilla: sale una línea por cada trazo." : "Foto: salen los contornos."); break;
+    case "enderezar": anota(); A.papel = null; ESQ_NUEVA = false; coloca(); sub("", '[data-acc="recortar"]'); break;
     case "persp": closeSheet(); if (!A.persp || !A.persp.ver) { if (A.persp) ponFugas(A.persp.n); } sub("persp"); cv.focus({ preventScroll: true }); break;
     case "fugas": A.persp = Object.assign({}, A.persp, { ver: !A.persp.ver }); guardaPronto(); pintaPanel('[data-acc="fugas"]'); sucio(); break;
-    case "lineas": sub("lineas", '[data-acc="listo"]'); break;
+    case "lineas": closeSheet(); sub("lineas", '[data-acc="listo"]'); break;
     case "goma": sub("goma", '[data-acc="listo"]'); break;
     case "gomatodo": anota(); A.goma = []; guardaPronto(); recompone(); pintaPanel(); break;
     case "zoom": closeSheet(); sub("zoom", "#c-zoom"); break;
     case "etapas": ETAPAS_ABIERTAS = !ETAPAS_ABIERTAS; pintaPanel('[data-acc="etapas"]'); break;
-    case "lupa": LUPA = LUPA < 1.9 ? 2 : LUPA < 2.9 ? 3 : 1; LX = LY = 0; pintaPanel('[data-acc="lupa"]'); sucio(); if (LUPA === 2) toast("Arrastra con un dedo para ver otra parte. La foto sigue encajada."); break;
+    case "lupa": LUPA = LUPA < 1.9 ? 2 : LUPA < 2.9 ? 3 : 1; LX = LY = 0; afinaLupa(); pintaPanel('[data-acc="lupa"]'); sucio(); if (LUPA === 2) toast("Arrastra con un dedo para ver otra parte. La foto sigue encajada."); break;
     case "video": if (VID.on) paraVideo(); else iniVideo(); if ($("#sheet").hidden) pintaPanel('[data-acc="video"]'); else abreVideo(); break;
     case "verVideo": abreVideo(); break;
     case "mesa": closeSheet(); cambiaMesa(!MESA); reintentos = 0; enciendeCam(); toast(MESA ? "Mesa de luz: sube el brillo, coloca la foto y toca «Dibujar»." : "Con la cámara."); break;
     case "parp": parpadeo = !parpadeo; faseOculta = false; clearTimeout(parpT); if (parpadeo) parpT = setTimeout(cicloParpadeo, 1300); marcaPulsados(); sucio(); break;
-    case "grid": { const enCm = anchoReal() > 0, L = enCm ? REJILLAS_CM : REJILLAS, k = enCm ? "gcm" : "grid"; A[k] = L[(L.indexOf(A[k]) + 1) % L.length]; guardaPronto(); pintaPanel('[data-acc="grid"]'); sucio(); break; }
-    case "marcas": A.marcas = !A.marcas; guardaPronto(); pintaPanel('[data-acc="marcas"]'); sucio();
+    case "grid": { const enCm = anchoReal() > 0, L = enCm ? REJILLAS_CM : REJILLAS, k = enCm ? "gcm" : "grid"; A[k] = L[(L.indexOf(A[k]) + 1) % L.length]; guardaPronto(); pintaPanel('[data-acc="grid"]'); refrescaMas("grid"); sucio(); break; }
+    case "marcas": A.marcas = !A.marcas; guardaPronto(); pintaPanel('[data-acc="marcas"]'); refrescaMas("marcas"); sucio();
       if (A.marcas && !store.get("calco-marcas-visto", 0)) { store.set("calco-marcas-visto", 1); toast("Marca a lápiz las cuatro cruces en tu papel: si el móvil se mueve, vuelve a encajarlas."); } break;
-    case "espejo": anota(); A.espejo = !A.espejo; guardaPronto(); pintaPanel('[data-acc="espejo"]'); sucio(); break;
+    case "espejo": anota(); A.espejo = !A.espejo; guardaPronto(); pintaPanel('[data-acc="espejo"]'); refrescaMas("espejo"); sucio(); break;
     case "color": case "lineas2": { const i = COLORES.findIndex(c => c[0] === PREF.color); PREF.color = COLORES[(i + 1) % COLORES.length][0]; savePref(); if (RES) recompone(); pintaPanel(`[data-acc="${acc}"]`); toast("Línea " + COLORES.find(c => c[0] === PREF.color)[1] + "."); break; }
     case "girar": anota(); A.tr.r = Math.round((A.tr.r + Math.PI / 2) / (Math.PI / 2)) * (Math.PI / 2); coloca(); break;
     case "centrar": anota(); A.tr.r = 0; coloca(); pintaPanel('[data-acc="centrar"]'); toast("Foto centrada.", "Deshacer", deshace); break;
@@ -998,7 +1138,7 @@ function accion(acc, b) {
     case "mostrar": PREF.panel = true; savePref(); pintaPanel("#c-ocultar"); break;
     case "reint": reintentos = 0; enciendeCam(); break;
     case "sincam": cambiaMesa(true); enciendeCam(); cv.focus(); break;
-    case "recortar": abreRecorte(); break;
+    case "recortar": abreHoja(); break;
     case "guardar-img": guardaLineas(false); break;
     case "guardar-svg": guardaSVG(); break;
     case "imprimir": guardaLineas(true); break;
@@ -1009,8 +1149,11 @@ function accion(acc, b) {
 }
 CAL.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || b.disabled) return;
+  // Con «Nivel» puesto otro día, el permiso se vuelve a pedir en el primer toque
+  if (PREF.nivel && !SEN.on && !SEN.pedido && b.id !== "c-nivel") { SEN.pedido = true; enciendeSensor(true); }
   if (b.dataset.vista) { cambiaVista(b.dataset.vista, `[data-vista="${b.dataset.vista}"]`); return; }
-  if (b.dataset.papelT) { const d = DIN.find(x => x[0] === b.dataset.papelT); if (d) ponHoja(...d); else abreOtraHoja(); return; }
+  if (b.dataset.comp) { compara(b.dataset.comp); return; }
+  if (b.dataset.agu) { A.capa = +b.dataset.agu; guardaPronto(); recompone(); pintaPanel(`[data-agu="${A.capa}"]`); return; }
   if (b.dataset.fugas) { ponFugas(+b.dataset.fugas); return; }
   if (b.dataset.fuga) { FUGA_I = +b.dataset.fuga; PUNTA_I = 0; pintaPanel(`[data-fuga="${FUGA_I}"]`); sucio(); return; }
   if (b.dataset.goma) { GOMA_R = +b.dataset.goma; pintaPanel(`[data-goma="${GOMA_R}"]`); return; }
@@ -1021,7 +1164,7 @@ CAL.addEventListener("click", e => {
     const f = $(`[data-campo="${k}"][data-d="${b.dataset.d}"]`); if (f && f.disabled) { const o = $(`[data-campo="${k}"][data-d="${-b.dataset.d}"]`); o && o.focus(); }
     return;
   }
-  const acc = b.dataset.acc || ({ "c-salir": "salir", "c-ayuda": "ayuda", "c-bloq": "bloq" })[b.id];
+  const acc = b.dataset.acc || ({ "c-salir": "salir", "c-ayuda": "ayuda", "c-bloq": "bloq", "c-nivel": "nivel" })[b.id];
   if (acc) accion(acc, b);
 });
 // «Ver papel»: mientras se mantiene pulsado, se esconde la foto
@@ -1057,7 +1200,7 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("visibilitychange", () => {
   if (!enCalco) return;
-  if (document.visibilityState === "hidden") { papelOff(); paraCam(); sueltaWake(); guardaYa(); }
+  if (document.visibilityState === "hidden") { papelOff(); paraCam(); sueltaWake(); guardaYa(); if (bloqueado) apunta(true); }
   else { reintentos = 0; enciendeCam(); pideWake(); }
 });
 
@@ -1073,13 +1216,14 @@ async function abreArchivo(file, desdeCalco) {
     const img = await cargaImg(url); ORIG = aCanvas(img);
     const blob = await aBlob(ORIG, "image/jpeg", 0.9);
     const f = nuevaFicha("f" + Date.now(), (file.name || "foto").replace(/\.[^.]+$/, "").slice(0, 60) || "Foto", blob);
-    guardaYa(); A = f; FOTOS.unshift(f);
+    f.mini = await haceMini(ORIG); guardaYa(); A = f; FOTOS.unshift(f);
     // Se guardan las seis últimas; las fijadas no cuentan ni se quitan
     let quitada = null; const sueltas = FOTOS.filter(x => !x.fija);
     if (sueltas.length > MAX_FOTOS) { quitada = sueltas[sueltas.length - 1]; await borraFoto(quitada.id); }
+    construyeBase(); // antes de guardar: aquí se ve si es un dibujo de líneas
     const guardada = await guardaFicha(f);
-    construyeBase();
     if (desdeCalco) { HIST = []; SUB = ""; A.enMesa = MESA; A.tr = { x: 0, y: 0, s: 1, r: 0 }; pintaPanel(); coloca(); rehaceCapa(); toast("Foto cambiada."); } else abreCalco();
+    if (A.lineal) toast("Es un dibujo de líneas: sale una línea por cada trazo.");
     if (quitada) avisaBorrada(quitada, `Se guardan ${MAX_FOTOS} fotos: se ha quitado «${quitada.nombre}», la más antigua. Puedes fijar las que quieras conservar.`);
     if (!guardada) avisaSinGuardar();
   } catch (e) { toast("No se ha podido abrir esa imagen. Prueba con otra (JPEG, PNG o SVG)."); }
@@ -1087,15 +1231,16 @@ async function abreArchivo(file, desdeCalco) {
 }
 async function abreGuardada(id, mesa) {
   const f = FOTOS.find(x => x.id === id); if (!f) return;
+  let u = "";
   try {
-    const img = await cargaImg(miniatura(f)); ORIG = aCanvas(img); A = f; A.fecha = Date.now();
+    u = URL.createObjectURL(f.blob); const img = await cargaImg(u); ORIG = aCanvas(img); A = f; A.fecha = Date.now();
     FOTOS.sort((a, b) => b.fecha - a.fecha); construyeBase(); guardaYa(); abreCalco(mesa);
-  } catch (_) { toast("No se ha podido abrir esa foto."); }
+  } catch (_) { toast("No se ha podido abrir esa foto."); } finally { if (u) URL.revokeObjectURL(u); }
 }
-function abreEjemplo() {
+function abreEjemplo(mesa) {
   guardaYa(); ORIG = ejemplo();
-  A = limpiaFicha(Object.assign({}, PREF.ejemplo || {}, { id: "ejemplo", nombre: "Ejemplo: una calle", blob: null }));
-  construyeBase(); abreCalco();
+  A = limpiaFicha(Object.assign({ empezada: false }, PREF.ejemplo || {}, { id: "ejemplo", nombre: "Ejemplo: una calle", blob: null }));
+  construyeBase(); abreCalco(mesa);
 }
 inputCalco.addEventListener("change", () => { const f = inputCalco.files && inputCalco.files[0]; inputCalco.value = ""; abreArchivo(f, true); });
 $("#app").addEventListener("change", e => { if (e.target.id === "p-file") { const f = e.target.files && e.target.files[0]; e.target.value = ""; abreArchivo(f, false); } });
@@ -1162,7 +1307,7 @@ function svgLineas() {
   const real = anchoReal(), an = real > 0 ? ` width="${+real.toFixed(2)}cm" height="${(real * h / w).toFixed(2)}cm"` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"${an}><path${A.espejo ? ` transform="translate(${w} 0) scale(-1 1)"` : ""} d="${d}" fill="none" stroke="#000" stroke-width="${anchoLinea(A.grosor, u).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
-function guardaSVG() { if (!RES || !RES.trazos) { toast("El SVG sale de las líneas: elige Encaje, Contornos o Detalle."); return; } entrega(new Blob([svgLineas()], { type: "image/svg+xml" }), nombreArchivo() + " - lineas.svg"); }
+function guardaSVG() { if (!RES || !RES.trazos) { toast("El SVG sale de las líneas: elige Contornos en «Más › Ajustar las líneas»."); return; } entrega(new Blob([svgLineas()], { type: "image/svg+xml" }), nombreArchivo() + " - lineas.svg"); }
 
 /* ===================== PEGAR UNA IMAGEN ===================== */
 async function pegaImagen() {
@@ -1174,26 +1319,32 @@ async function pegaImagen() {
 addEventListener("paste", e => { const f = [...(e.clipboardData && e.clipboardData.files || [])].find(x => /^image\//.test(x.type)); if (f && $("#sheet").hidden && !bloqueado) { e.preventDefault(); abreArchivo(f, enCalco); } });
 
 /* ===================== VÍDEO ACELERADO DEL DIBUJO ===================== */
-// Una imagen de la cámara cada pocos segundos, solo mientras se dibuja y solo en la memoria. Si son muchas, se deja una de cada dos
-const VID = { on: false, pausa: false, fr: [], cada: 2000, t: 0, w: 0, h: 0, url: null, visto: true }, MAX_IMG = 600;
+// Una imagen de la cámara cada pocos segundos, solo mientras se dibuja. Se guardan en el móvil según se toman, por si se cierra la app. Si son muchas, se deja una de cada dos
+const VID = { on: false, pausa: false, fr: [], n: 0, cada: 2000, t: 0, w: 0, h: 0, visto: true }, MAX_IMG = 600;
+const apuntaVideo = () => DV.put("datos", { w: VID.w, h: VID.h, cada: VID.cada, visto: VID.visto, on: VID.on || VID.pausa });
+async function cargaVideo() {
+  await DV.abrir(); let d = null; const fr = []; for (const [k, v] of await DV.todas()) { if (k === "datos") d = v; else if (v instanceof Blob) fr.push({ k, b: v }); }
+  if (!d || !fr.length || VID.fr.length) return; Object.assign(VID, { fr, n: fr[fr.length - 1].k + 1, cada: num(d.cada, 2000, 2000, 1e7), w: d.w | 0, h: d.h | 0, visto: d.visto === true, pausa: d.on === true });
+}
+function borraVideo() { VID.fr = []; VID.cada = 2000; VID.w = 0; VID.visto = true; VID.pausa = false; VID.listo = null; return DV.vacia(); }
 function iniVideo() {
   if (MESA || !camOK) { toast("El vídeo necesita la cámara encendida."); return; }
-  if (!bloqueado) { toast("Toca «Dibujar» y empieza el vídeo en «Etapas»."); return; }
+  if (!bloqueado) { toast("Toca «Dibujar» y empieza el vídeo en «Ayudas»."); return; }
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no sabe hacer vídeos."); return; }
-  if (VID.visto) { VID.fr = []; VID.cada = 2000; VID.w = 0; } VID.on = true; VID.visto = false; imagenVideo();
+  if (VID.visto) borraVideo(); VID.on = true; VID.visto = false; imagenVideo(); apuntaVideo();
   toast("Grabando: saldrá un vídeo acelerado de tu dibujo, sin la foto.");
 }
-function paraVideo() { VID.on = VID.pausa = false; clearTimeout(VID.t); $("#c-rec").hidden = true; }
+function paraVideo() { const iba = VID.on || VID.pausa; VID.on = VID.pausa = false; clearTimeout(VID.t); $("#c-rec").hidden = true; if (iba) apuntaVideo(); }
 async function imagenVideo() {
   clearTimeout(VID.t); if (!VID.on) return; VID.t = setTimeout(imagenVideo, VID.cada);
-  if (!STREAM || !video.videoWidth || document.visibilityState !== "visible") return;
-  const vw = video.videoWidth, vh = video.videoHeight; if (!VID.w) { const k = Math.min(1, 1280 / Math.max(vw, vh)); VID.w = Math.round(vw * k / 2) * 2; VID.h = Math.round(vh * k / 2) * 2; }
+  if (!STREAM || !video.videoWidth || COMP || document.visibilityState !== "visible") return;
+  const vw = video.videoWidth, vh = video.videoHeight; if (!VID.w) { const k = Math.min(1, 1280 / Math.max(vw, vh)); VID.w = Math.round(vw * k / 2) * 2; VID.h = Math.round(vh * k / 2) * 2; apuntaVideo(); }
   const c = document.createElement("canvas"); c.width = VID.w; c.height = VID.h; const k = Math.min(VID.w / vw, VID.h / vh), x = c.getContext("2d"); x.drawImage(video, (VID.w - vw * k) / 2, (VID.h - vh * k) / 2, vw * k, vh * k);
-  const b = await aBlob(c, "image/jpeg", 0.75); if (!b) return; VID.fr.push(b);
-  if (VID.fr.length > MAX_IMG) { VID.fr = VID.fr.filter((_, i) => i % 2 === 0); VID.cada *= 2; }
+  const b = await aBlob(c, "image/jpeg", 0.75); if (!b) return; const f = { k: VID.n++, b }; VID.fr.push(f); DV.put(f.k, b);
+  if (VID.fr.length > MAX_IMG) { const fuera = VID.fr.filter((_, i) => i % 2); VID.fr = VID.fr.filter((_, i) => i % 2 === 0); VID.cada *= 2; fuera.forEach(o => DV.del(o.k)); apuntaVideo(); }
 }
 async function creaVideo(aviso) {
-  const c = document.createElement("canvas"); c.width = VID.w; c.height = VID.h; const x = c.getContext("2d"), fr = VID.fr.slice();
+  const c = document.createElement("canvas"); c.width = VID.w; c.height = VID.h; const x = c.getContext("2d"), fr = VID.fr.map(f => f.b);
   const img = async b => { const u = URL.createObjectURL(b); try { return await cargaImg(u); } finally { URL.revokeObjectURL(u); } };
   x.drawImage(await img(fr[0]), 0, 0);
   const tipo = ["video/mp4", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)) || "", rec = new MediaRecorder(c.captureStream(30), Object.assign({ videoBitsPerSecond: 6e6 }, tipo ? { mimeType: tipo } : {})), tr = [];
@@ -1205,8 +1356,34 @@ async function creaVideo(aviso) {
 function abreVideo() {
   const n = VID.fr.length;
   openSheet("Vídeo del dibujo", `<p>${n ? `Hay ${n} imágenes: el vídeo durará unos ${Math.max(1, Math.round(n * (n < 90 ? 0.1 : 0.04)))} segundos.` : "Se toma una imagen de la cámara cada dos segundos mientras dibujas y se juntan en un vídeo corto, sin la foto encima."}</p>
-    <p class="hint">Las imágenes no salen de tu móvil y se pierden si cierras la app sin guardar el vídeo.</p>
-    ${n > 1 ? `<button class="btn primary block" id="vid-crea">${IC.video}Preparar el vídeo</button><p class="estado" id="vid-msg" role="status"></p>` : `<p class="hint">Para empezar, toca «Dibujar», luego «Etapas» y «Vídeo».</p>`}`, CERRAR);
+    <p class="hint">Las imágenes no salen de tu móvil. Se guardan en él hasta que las borras o empiezas otro vídeo.</p>
+    ${n > 1 ? `<button class="btn primary block" id="vid-crea">${IC.video}Preparar el vídeo</button><p class="estado" id="vid-msg" role="status"></p>` : `<p class="hint">Para empezar, toca «Dibujar», luego «Ayudas» y «Vídeo».</p>`}${n ? `<button class="btn danger block" id="vid-borra">${IC.papelera}Borrar las imágenes</button>` : ""}`, CERRAR);
+}
+
+/* ===================== COPIA DE LAS FOTOS ===================== */
+const aTexto = b => new Promise((res, rej) => { const l = new FileReader(); l.onload = () => res(l.result); l.onerror = rej; l.readAsDataURL(b); });
+function deTexto(t) { const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(t); if (!m) throw new Error("Imagen no válida"); const s = atob(m[2]), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Blob([u], { type: m[1] }); }
+async function guardaCopia() {
+  const fotos = []; for (const f of FOTOS) fotos.push(Object.assign({}, f, { mini: null, blob: await aTexto(f.blob) }));
+  const d = new Date(), z = n => String(n).padStart(2, "0"); await entrega(new Blob([JSON.stringify({ app: "calco", formato: 1, version: VERSION, fotos })], { type: "application/json" }), `Calco - copia ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.json`);
+}
+// Las que ya están solo se cambian si las de la copia son más nuevas. Lo que pase de seis entra fijado, para que no se pierda al añadir otra
+async function leeCopia(file) {
+  let d; try { d = JSON.parse(await file.text()); if (d.app !== "calco" || !Array.isArray(d.fotos)) throw 0; } catch (e) { toast("Ese archivo no es una copia de Calco."); return; }
+  let n = 0, igual = 0, mal = 0;
+  for (const o of d.fotos) {
+    try {
+      if (!o || typeof o.id !== "string" || !/^f\w{1,40}$/.test(o.id)) throw 0;
+      const f = limpiaFicha(Object.assign({}, o, { nombre: String(o.nombre || "Foto").slice(0, 60), blob: deTexto(o.blob), mini: null })), ya = FOTOS.find(x => x.id === f.id);
+      if (ya && ya.fecha >= f.fecha) { igual++; continue; }
+      const u = URL.createObjectURL(f.blob); try { f.mini = await haceMini(await cargaImg(u)); } finally { URL.revokeObjectURL(u); }
+      if (ya) { FOTOS = FOTOS.filter(x => x !== ya); olvidaMini(f.id); if (A && A.id === f.id) { clearTimeout(guardaT); A = null; ORIG = BASE = GRIS = CAPA = RES = null; } }
+      else if (!f.fija && FOTOS.filter(x => !x.fija).length >= MAX_FOTOS) f.fija = true;
+      if (!await DB.put(f.id, f)) throw 0; FOTOS.push(f); n++;
+    } catch (e) { mal++; }
+  }
+  FOTOS.sort((a, b) => b.fecha - a.fecha); render(); if ($("#sheet .set")) $("#sheet .sheet-body").innerHTML = vistaAjustes();
+  toast([n ? `${n === 1 ? "Una foto recuperada" : n + " fotos recuperadas"}.` : "No había nada nuevo.", igual && n ? `${igual} ya ${igual === 1 ? "estaba" : "estaban"}.` : "", mal ? `${mal} no se ${mal === 1 ? "ha" : "han"} podido leer.` : ""].filter(Boolean).join(" "));
 }
 
 /* ===================== VENTANAS ===================== */
@@ -1220,7 +1397,7 @@ function openSheet(title, body, foot) {
     <div class="sheet-cab"><div class="grab" aria-hidden="true"></div><button class="xbtn" data-close="1" aria-label="Cerrar">✕</button><h2 id="sh-t">${title}</h2></div>
     <div class="sheet-body">${body}</div>
     <div class="sheet-foot">${foot || `<button class="btn primary block" data-close="1">Entendido</button>`}</div></div></div>`;
-  s.hidden = false; setTimeout(() => { const b = s.querySelector(".xbtn"); b && b.focus(); }, 30);
+  s.hidden = false; setTimeout(() => { const b = s.querySelector(".xbtn"); b && !s.contains(document.activeElement) && b.focus(); }, 30); // si ya se está escribiendo en un campo, no se quita el cursor
 }
 function closeSheet(desdeHistoria) {
   const s = $("#sheet"); if (s.hidden) return;
@@ -1228,20 +1405,25 @@ function closeSheet(desdeHistoria) {
   if (!desdeHistoria && history.state && history.state.sheet) history.back();
   if (lastFocus && document.contains(lastFocus) && lastFocus.offsetParent !== null) lastFocus.focus();
 }
-function abreAyuda() { openSheet("Cómo se coloca", DIBUJO_COLOCAR + PASOS + "<h3>Consejos</h3>" + CONSEJOS + `<p class="hint">Con el teclado: flechas para mover la foto, <span class="kbd">+</span> y <span class="kbd">−</span> para el tamaño, <span class="kbd">[</span> y <span class="kbd">]</span> para girar. En «Esquinas», <span class="kbd">1</span> a <span class="kbd">4</span> eligen la esquina y las flechas la mueven; en «Perspectiva», igual con las puntas de las líneas.</p>`); }
-function abreMas() {
+function abreAyuda() { openSheet("Cómo se coloca", DIBUJO_COLOCAR + PASOS + "<h3>Consejos</h3>" + CONSEJOS + `<p class="hint">Con el teclado: flechas para mover la foto, <span class="kbd">+</span> y <span class="kbd">−</span> para el tamaño, <span class="kbd">[</span> y <span class="kbd">]</span> para girar. En las esquinas de la hoja, <span class="kbd">1</span> a <span class="kbd">4</span> eligen la esquina y las flechas la mueven; en «Perspectiva», igual con las puntas de las líneas.</p>`); }
+function masHTML() {
   const act = PREF.cam || (STREAM && STREAM.getVideoTracks()[0] && STREAM.getVideoTracks()[0].getSettings && STREAM.getVideoTracks()[0].getSettings().deviceId);
   const camaras = !MESA && CAMS.length > 1 ? `<div class="seg col" role="group" aria-label="Cámara">${CAMS.map((c, i) => `<button data-acc="cam-${i}" data-cam="${esc(c.deviceId)}" aria-pressed="${act === c.deviceId}">${esc(c.label || "Cámara " + (i + 1))}</button>`).join("")}</div>` : "";
-  const hayZoom = !MESA && CAPS.zoom && CAPS.zoom.max > CAPS.zoom.min, lin = A.modo === "contorno";
-  openSheet("Más", `<div class="lista"><button class="btn" data-acc="otra">${IC.foto}Otra foto</button>
-      <button class="btn dos" data-acc="persp">${IC.fuga}<span>Líneas de perspectiva<small>El horizonte y los puntos de fuga, sobre la foto.</small></span></button></div>
-    <h3>Cámara</h3><div class="lista">${camaras}${hayZoom ? `<button class="btn" data-acc="zoom">${IC.lupa}Zoom de la cámara</button>` : ""}${!MESA && CAPS.torch ? `<button class="btn" data-acc="linterna" aria-pressed="${linterna}">${IC.linterna}Linterna</button>` : ""}
-      <button class="btn dos" data-acc="mesa">${MESA ? IC.camara : IC.mesa}<span>${MESA ? "Volver a la cámara" : "Mesa de luz"}<small>${MESA ? "Ver el papel con la cámara, con la foto encima." : "Sin cámara: pones el papel encima de la pantalla. Mejor en el iPad."}</small></span></button></div>
-    <h3>Guardar</h3><div class="lista"><button class="btn" data-acc="guardar-img">${IC.guardar}Guardar imagen</button>
-      <button class="btn dos" data-acc="guardar-svg" ${lin ? "" : "disabled"}>${IC.guardar}<span>Guardar en SVG<small>${lin ? "Líneas nítidas a cualquier tamaño; vale para la Cricut." : "Con Encaje, Contornos o Detalle."}</small></span></button>
-      <button class="btn dos" data-acc="imprimir">${IC.imprimir}<span>Imprimir en A4<small>En gris flojo, para repasarlo.${anchoReal() > 0 ? ` A ${cm(anchoReal())} cm de ancho, si cabe.` : ""}</small></span></button>
-      <button class="btn" data-acc="verVideo">${IC.video}Vídeo del dibujo</button></div>`, CERRAR);
+  const hayZoom = !MESA && CAPS.zoom && CAPS.zoom.max > CAPS.zoom.min, lin = A.modo === "contorno", q = casillas();
+  const b = (acc, ic, t, sub, extra = "") => `<button class="btn dos" data-acc="${acc}" ${extra}>${IC[ic]}<span>${t}${sub ? `<small>${sub}</small>` : ""}</span></button>`;
+  return `<h3>La foto</h3><div class="lista">${b("otra", "foto", "Otra foto")}${b("espejo", "espejo", "Espejo", A.espejo ? "Puesto." : "Le da la vuelta, de izquierda a derecha.", `aria-pressed="${A.espejo}"`)}
+      ${b("lineas", "mandos", "Ajustar las líneas", "Detalle, grosor, color, tonos y goma.")}</div>
+    <h3>Ayudas</h3><div class="lista">${b("grid", "rejilla", "Cuadrícula", q ? `Puesta: ${q.texto}. Toca para cambiarla.` : "Quitada. Toca para ponerla.", `aria-pressed="${!!q}"`)}${b("marcas", "marcas", "Marcas", A.marcas ? "Puestas en las cuatro esquinas de la foto." : "Cruces para volver a encajar la foto si se mueve.", `aria-pressed="${A.marcas}"`)}
+      ${b("persp", "fuga", "Líneas de perspectiva", "El horizonte y los puntos de fuga, sobre la foto.")}</div>
+    <h3>Cámara</h3><div class="lista">${camaras}${hayZoom ? b("zoom", "lupa", "Zoom de la cámara") : ""}${!MESA && CAPS.torch ? b("linterna", "linterna", "Linterna", "", `aria-pressed="${linterna}"`) : ""}
+      ${b("mesa", MESA ? "camara" : "mesa", MESA ? "Volver a la cámara" : "Mesa de luz", MESA ? "Ver el papel con la cámara, con la foto encima." : "Sin cámara: pones el papel encima de la pantalla. Mejor en el iPad.")}</div>
+    <h3>Guardar</h3><div class="lista">${b("guardar-img", "guardar", "Guardar imagen")}
+      ${b("guardar-svg", "guardar", "Guardar en SVG", lin ? "Líneas nítidas a cualquier tamaño; vale para la Cricut." : "Solo con líneas: elige Contornos en «Ajustar las líneas».", lin ? "" : "disabled")}
+      ${b("imprimir", "imprimir", "Imprimir en A4", `En gris flojo, para repasarlo.${anchoReal() > 0 ? ` A ${cm(anchoReal())} cm de ancho, si cabe.` : ""}`)}${b("verVideo", "video", "Vídeo del dibujo", VID.fr.length ? `Hay ${VID.fr.length} imágenes.` : "")}</div>`;
 }
+function abreMas() { openSheet("Más", `<div class="mas">${masHTML()}</div>`, CERRAR); }
+// Lo que se pone y se quita desde «Más» se ve al momento en la propia ventana
+function refrescaMas(acc) { const m = $("#sheet .mas"); if (!m) return; m.innerHTML = masHTML(); const b = m.querySelector(`[data-acc="${acc}"]`); b && b.focus({ preventScroll: true }); }
 // Opciones de una foto guardada: nombre, fijar, mesa de luz y borrar
 let OPF = null;
 function abreOpciones(id) {
@@ -1252,40 +1434,71 @@ function abreOpciones(id) {
     <button class="btn danger" id="of-borra">${IC.papelera}Borrar</button></div>`, CERRAR);
 }
 
-/* ----- Recortar con la forma de la hoja ----- */
+/* ----- Tu hoja: qué papel es y qué parte de la foto se dibuja ----- */
 let RC = null;
-function abreRecorte() {
-  const ow = ORIG.width, oh = ORIG.height, r = A.recorte;
-  RC = { hoja: A.hoja || "toda", cx: r ? (r.x + r.w / 2) * ow : ow / 2, cy: r ? (r.y + r.h / 2) * oh : oh / 2, tam: 100, toc: false, cm0: anchoReal() ? cm(anchoReal()) : "" };
-  if (r && A.hoja !== "toda") { const [fw] = marco(100); RC.tam = Math.round(clamp(r.w * ow / fw * 100, 30, 100)); }
-  openSheet("Tu hoja", `<p class="hint">Elige la forma de tu papel y la parte de la foto que vas a dibujar.</p><div class="seg wrap" role="group" aria-label="Forma de la hoja">${HOJAS.map(h => `<button data-hoja="${h[0]}" aria-pressed="${RC.hoja === h[0]}">${h[1]}</button>`).join("")}</div>
-    <canvas id="rc" aria-label="La foto con el recorte marcado; arrastra para moverlo"></canvas>
-    <div class="c-fila rc-fila"><label for="rc-tam">Tamaño</label><input type="range" id="rc-tam" min="30" max="100" value="${RC.tam}"><output id="rc-tam-v" for="rc-tam">${RC.tam} %</output></div>
-    <p class="hint">Arrastra el recuadro para elegir la parte.</p>
-    <h3>Medida del dibujo</h3><div class="of-n"><label for="rc-cm">Ancho en cm</label><input id="rc-cm" type="text" inputmode="decimal" maxlength="5" value="${anchoReal() ? cm(anchoReal()) : ""}" placeholder="sin medida"><output id="rc-alto"></output></div>
-    <div class="seg" role="group" aria-label="Poner la medida de una hoja">${DIN.map(d => `<button data-din="${d[0]}">${d[0]}</button>`).join("")}<button data-din="">Sin medida</button></div>
-    <p class="hint">Con la medida puesta, la cuadrícula va en centímetros (1, 2 o 5) y se imprime a ese tamaño.</p>`,
-    `<button class="btn primary block" id="rc-ok">Aplicar</button>`);
+function abreHoja() {
+  const ow = ORIG.width, oh = ORIG.height, r = A.recorte, an = anchoReal(), P = A.papel, cuad = A.hoja === "cuadrada", ap = r ? r.w * ow > r.h * oh : ow >= oh;
+  // Lo guardado con versiones anteriores puede traer solo el recorte o solo el ancho
+  let p = A.pap; if (P) { const [w, h] = medidaHoja(); p = { t: P.t, a: P.a, b: P.b, ap: w > h }; }
+  else if (!p && an) { const al = an * BASE.height / BASE.width, d = DIN.find(x => Math.abs(Math.min(an, al) - x[1]) < 0.3 && Math.abs(Math.max(an, al) - x[2]) < 0.3); p = d ? { t: d[0], a: d[1], b: d[2], ap: an > al } : { t: "otra", a: Math.min(an, al), b: Math.max(an, al), ap: an > al }; }
+  else if (!p && r) p = cuad ? { t: "otra", a: 20, b: 20, ap: false } : { t: "A4", a: 21, b: 29.7, ap };
+  RC = Object.assign({ t: "", a: 21, b: 29.7, ap }, p, { rec: !!r, cx: r ? (r.x + r.w / 2) * ow : ow / 2, cy: r ? (r.y + r.h / 2) * oh : oh / 2, tam: 100, toc: false, papToc: false, cmToc: false, cm: an ? cm(an) : "" });
+  if (r) RC.tam = Math.round(clamp(r.w * ow / marco(100)[0] * 100, 30, 100));
+  openSheet("Tu hoja", `<div id="rc-todo">${hojaHTML()}</div>`, `<button class="btn primary block" id="rc-ok">Aplicar</button>`);
   requestAnimationFrame(pintaRecorte);
 }
+const segR = (attr, L, val, et) => `<div class="seg" role="group" aria-label="${et}">${L.map(([k, t]) => `<button ${attr}="${k}" aria-pressed="${val === k}">${t}</button>`).join("")}</div>`;
+function hojaHTML() {
+  const [w, h] = RC.ap ? [RC.b, RC.a] : [RC.a, RC.b];
+  return `<h3>1. ¿Qué papel tienes?</h3>${segR("data-din", [...DIN.map(d => [d[0], d[0]]), ["otra", "Otro"], ["", "Sin medida"]], RC.t, "Medida de tu papel")}
+    ${RC.t === "otra" ? `<div class="of-n"><label for="oh-a">Ancho</label><input id="oh-a" type="text" inputmode="decimal" maxlength="5" value="${cm(w)}"><label for="oh-b">Alto</label><input id="oh-b" type="text" inputmode="decimal" maxlength="5" value="${cm(h)}"><span>cm</span></div>` : RC.t ? `<div class="sep"></div>${segR("data-ori", [["v", "Vertical"], ["a", "Apaisado"]], RC.ap ? "a" : "v", "Posición del papel")}` : `<p class="hint sep">Dibujas sin medidas. La cuadrícula va por casillas.</p>`}
+    <p class="estado" id="oh-msg" role="status"></p>
+    ${RC.t && !MESA ? `<button class="btn dos block" id="rc-esq">${IC.esquinas}<span>${A.papel ? "Corregir las esquinas" : "Marcar sus esquinas"}<small>Si la hoja se ve torcida en la cámara, la foto se pone en perspectiva.</small></span></button>` : ""}
+    <h3>2. ¿Qué parte de la foto?</h3>${RC.t ? segR("data-rec", [["0", "Toda la foto"], ["1", "Llenar la hoja"]], RC.rec ? "1" : "0", "Parte de la foto") : ""}
+    <canvas id="rc" role="img" aria-label="${RC.t && RC.rec ? "La foto con el recorte marcado; arrastra para moverlo" : "La foto entera"}"></canvas>
+    ${RC.t && RC.rec ? `<div class="c-fila rc-fila"><label for="rc-tam">Tamaño</label><input type="range" id="rc-tam" min="30" max="100" value="${RC.tam}"><output id="rc-tam-v" for="rc-tam">${RC.tam} %</output></div><p class="hint">Arrastra el recuadro para elegir la parte.</p>` : ""}
+    ${RC.t ? `<div class="of-n"><label for="rc-cm">Ancho del dibujo en cm</label><input id="rc-cm" type="text" inputmode="decimal" maxlength="5" value="${RC.cm}"><output id="rc-alto"></output></div><p class="hint">Con medidas, la cuadrícula va en centímetros y se imprime a ese tamaño.</p>` : ""}`;
+}
+function repintaHoja(foco) { $("#rc-todo").innerHTML = hojaHTML(); pintaRecorte(); const b = foco && $("#rc-todo").querySelector(foco); b && b.focus({ preventScroll: true }); }
+// El recuadro del recorte: con la forma del papel, o toda la foto
 function marco(tam) {
-  const ow = ORIG.width, oh = ORIG.height, h = HOJAS.find(x => x[0] === (RC ? RC.hoja : "toda")), r = h ? h[2] : 0;
-  if (!r) return [ow, oh];
-  let fw, fh; if (ow / oh > r) { fh = oh; fw = oh * r; } else { fw = ow; fh = ow / r; }
+  const ow = ORIG.width, oh = ORIG.height; if (!RC.t || !RC.rec) return [ow, oh];
+  const r = RC.ap ? RC.b / RC.a : RC.a / RC.b; let fw, fh; if (ow / oh > r) { fh = oh; fw = oh * r; } else { fw = ow; fh = ow / r; }
   return [fw * tam / 100, fh * tam / 100];
 }
-const leeCm = () => { const v = parseFloat(($("#rc-cm") ? $("#rc-cm").value : "").replace(",", ".")); return v > 0 && v <= 500 ? v : 0; };
-function altoRC() { const v = leeCm(), [fw, fh] = marco(RC.tam); $("#rc-alto").textContent = v ? `× ${cm(v * fh / fw)} cm` : ""; }
+// Lo que mide el dibujo si ocupa todo lo que cabe en el papel
+function anchoAuto() { const [fw, fh] = marco(RC.tam), [w, h] = RC.ap ? [RC.b, RC.a] : [RC.a, RC.b]; RC.cm = RC.t ? cm(Math.min(w, h * fw / fh)) : ""; RC.cmToc = false; }
+const leeCm = () => { const v = parseFloat(String(RC.cm).replace(",", ".")); return RC.t && v > 0 && v <= 500 ? v : 0; };
+function altoRC() { const o = $("#rc-alto"); if (!o) return; const v = leeCm(), [fw, fh] = marco(RC.tam); o.textContent = v ? `× ${cm(v * fh / fw)} cm` : ""; }
 function ajustaRC() { const [fw, fh] = marco(RC.tam); RC.cx = clamp(RC.cx, fw / 2, ORIG.width - fw / 2); RC.cy = clamp(RC.cy, fh / 2, ORIG.height - fh / 2); }
+// Pone lo elegido. Si no se ha tocado nada, la foto se queda como estaba
+function aplicaHoja() {
+  if (RC.t === "otra" && $("#oh-a") && !leeOtra()) { $("#oh-msg").textContent = "Escribe el ancho y el alto, entre 3 y 200 cm."; $("#oh-a").focus(); return false; }
+  const R = RC, [fw, fh] = marco(R.tam), ow = ORIG.width, oh = ORIG.height, an = leeCm(), rec = R.t && R.rec, corta = rec ? R.toc || R.papToc || !A.recorte : !!A.recorte, toco = corta || R.papToc || R.cmToc;
+  if (toco) {
+    anota();
+    if (R.papToc) { A.pap = R.t ? { t: R.t, a: R.a, b: R.b, ap: R.ap } : null; if (A.papel) A.papel = R.t ? Object.assign({}, A.papel, { t: R.t, a: R.a, b: R.b }) : null; }
+    const recoloca = corta || (R.papToc && HIST[HIST.length - 1].papel);
+    if (corta) { A.hoja = rec ? (R.ap ? "apaisada" : "vertical") : "toda"; A.recorte = rec ? { x: (R.cx - fw / 2) / ow, y: (R.cy - fh / 2) / oh, w: fw / ow, h: fh / oh } : null; }
+    A.ancho = A.papel ? 0 : an; if (an && !A.gcm) A.gcm = an > 40 ? 5 : 2;
+    if (corta) construyeBase();
+    if (recoloca) { A.tr = { x: 0, y: 0, s: 1, r: 0 }; coloca(); }
+    if (R.cmToc && A.papel && an) A.tr = Object.assign({}, A.tr, { s: topeS(an / BASE.width) }); // sobre la hoja marcada, la medida es el tamaño de la foto
+    if (corta) rehaceCapa(); guardaYa();
+  }
+  closeSheet(); pintaPanel(); sucio(); return toco ? "si" : "igual";
+}
+function leeOtra() { const v = ["#oh-a", "#oh-b"].map(k => parseFloat($(k).value.replace(",", "."))); if (!v.every(x => x >= 3 && x <= 200)) return false; const a = Math.min(...v), b = Math.max(...v), ap = v[0] > v[1]; if (Math.abs(a - RC.a) > 1e-3 || Math.abs(b - RC.b) > 1e-3 || ap !== RC.ap) { Object.assign(RC, { a, b, ap, papToc: true }); anchoAuto(); } return true; }
 function pintaRecorte() {
   const c = $("#rc"); if (!c || !RC) return; ajustaRC();
   const cs = getComputedStyle(c.parentElement), ancho = c.parentElement.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), alto = Math.min(innerHeight * 0.45, ancho * ORIG.height / ORIG.width), k = Math.min(ancho / ORIG.width, alto / ORIG.height);
   const d = Math.min(devicePixelRatio || 1, 2); c.width = Math.round(ORIG.width * k * d); c.height = Math.round(ORIG.height * k * d); c.style.width = ORIG.width * k + "px"; c.style.height = ORIG.height * k + "px";
   const x = c.getContext("2d"); x.setTransform(k * d, 0, 0, k * d, 0, 0); x.drawImage(ORIG, 0, 0);
+  if (!RC.t || !RC.rec) { RC.k = k; c.style.cursor = "default"; altoRC(); return; }
   const [fw, fh] = marco(RC.tam), x0 = RC.cx - fw / 2, y0 = RC.cy - fh / 2;
   x.fillStyle = "rgba(0,0,0,.55)"; x.beginPath(); x.rect(0, 0, ORIG.width, ORIG.height); x.rect(x0, y0, fw, fh); x.fill("evenodd");
   x.lineWidth = 6 / k; x.strokeStyle = "#fff"; x.strokeRect(x0, y0, fw, fh); x.lineWidth = 2.5 / k; x.strokeStyle = "#000"; x.strokeRect(x0, y0, fw, fh);
-  RC.k = k; altoRC();
+  RC.k = k; c.style.cursor = RC.t && RC.rec ? "move" : "default"; altoRC();
 }
 
 /* ----- Ajustes ----- */
@@ -1312,14 +1525,18 @@ function vistaAjustes() {
   <p class="estado" id="upd-msg" role="status"></p>
   <h2>Datos</h2>
   <p class="hint">${FOTOS.length ? `En este móvil hay ${FOTOS.length === 1 ? "una foto guardada" : FOTOS.length + " fotos guardadas"} (las ${MAX_FOTOS} últimas y las que fijes), cada una con su sitio y sus ajustes.` : "No hay ninguna foto guardada."}</p>
-  ${FOTOS.length ? `<div id="set-borra-z"><button class="btn danger" id="set-borra">${IC.papelera}Borrar las fotos guardadas</button></div>` : ""}
+  ${FOTOS.length ? `<div id="set-borra-z"><button class="btn" id="set-copia">${IC.guardar}Guardar una copia</button><button class="btn danger" id="set-borra">${IC.papelera}Borrar las fotos guardadas</button></div>` : ""}
+  <button class="btn" id="set-lee">${IC.recarga}Recuperar una copia</button><input type="file" id="set-lee-f" accept="application/json,.json" hidden>
+  <p class="hint">La copia es un archivo con tus fotos, su encaje y sus ajustes. Sirve para pasarlas a otro móvil o al iPad.</p>
+  ${VID.fr.length ? `<button class="btn danger" id="vid-borra">${IC.papelera}Borrar las imágenes del vídeo (${VID.fr.length})</button>` : ""}
   </div>`;
 }
 function abreAjustes() { openSheet("Ajustes", vistaAjustes(), CERRAR); }
 function openPrivacy() {
   openSheet("Privacidad", `<p>Calco no recoge ningún dato. No hay cuentas, ni analítica, ni publicidad, ni envío de nada a nadie.</p>
-  <p>La imagen de la cámara se ve solo en tu pantalla: no se envía a ningún sitio y solo se graba si tú empiezas «Vídeo»: esas imágenes quedan en la memoria del móvil hasta que guardas el vídeo o cierras la app. La app pide la cámara al abrir la pantalla de calcar y la apaga al salir.</p>
-  <p>Las últimas fotos que eliges (${MAX_FOTOS}, más las que fijes) se guardan <b>solo en este móvil</b>, reducidas, para poder seguir otro día. Puedes borrarlas en la portada (botón ⋯) o en Ajustes › Datos.</p>`, CERRAR);
+  <p>La imagen de la cámara se ve solo en tu pantalla: no se envía a ningún sitio y solo se graba si tú empiezas «Vídeo»: esas imágenes se guardan en el móvil hasta que las borras o empiezas otro vídeo. La app pide la cámara al abrir la pantalla de calcar y la apaga al salir.</p>
+  <p>«Nivel» usa el sensor de inclinación del móvil para enseñar la burbuja y avisar si se mueve. Lo que mide no se guarda.</p>
+  <p>Las últimas fotos que eliges (${MAX_FOTOS}, más las que fijes) se guardan <b>solo en este móvil</b>, reducidas, para poder seguir otro día. Puedes borrarlas en la portada (botón ⋯) o en Ajustes › Datos. La copia de tus fotos solo sale del móvil si tú la guardas o la compartes.</p>`, CERRAR);
 }
 $("#sheet").addEventListener("click", e => {
   if (e.target.closest("[data-close]") && (e.target.dataset.close || e.target.closest("button[data-close]"))) { closeSheet(); return; }
@@ -1327,21 +1544,17 @@ $("#sheet").addEventListener("click", e => {
   const c = e.target.closest("#inst-copy"); if (c) { const u = location.origin + location.pathname; (navigator.clipboard ? navigator.clipboard.writeText(u) : Promise.reject()).then(() => { c.textContent = "✓ Enlace copiado"; }).catch(() => { c.textContent = u; }); }
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.acc) { accion(d.acc, b); return; }
-  if (d.hoja && RC) { RC.hoja = d.hoja; RC.toc = true; $$("[data-hoja]").forEach(x => x.setAttribute("aria-pressed", String(x === b))); pintaRecorte(); return; }
-  if (d.din !== undefined && RC) { const h = DIN.find(x => x[0] === d.din), [fw, fh] = marco(RC.tam); $("#rc-cm").value = h ? cm(fw > fh ? h[2] : h[1]) : ""; altoRC(); return; }
+  if (RC && d.din !== undefined) { const h = DIN.find(x => x[0] === d.din); if (d.din !== RC.t) { RC.t = d.din; if (h) { RC.a = h[1]; RC.b = h[2]; } RC.papToc = true; anchoAuto(); } repintaHoja(`[data-din="${d.din}"]`); return; }
+  if (RC && d.ori) { const ap = d.ori === "a"; if (ap !== RC.ap) { RC.ap = ap; RC.papToc = true; anchoAuto(); } repintaHoja(`[data-ori="${d.ori}"]`); return; }
+  if (RC && d.rec) { const v = d.rec === "1"; if (v !== RC.rec) { RC.rec = v; RC.toc = true; anchoAuto(); } repintaHoja(`[data-rec="${d.rec}"]`); return; }
   if (d.fsz) { PREF.fs = +d.fsz; savePref(); applyLook(); $("#sheet .sheet-body").innerHTML = vistaAjustes(); $(`[data-fsz="${d.fsz}"]`).focus(); return; }
   if (d.themeSet) { PREF.theme = d.themeSet; savePref(); applyLook(); $("#sheet .sheet-body").innerHTML = vistaAjustes(); $(`[data-theme-set="${d.themeSet}"]`).focus(); return; }
   switch (b.id) {
-    case "rc-ok": {
-      const [fw, fh] = marco(RC.tam), ow = ORIG.width, oh = ORIG.height, toc = RC.toc, an = leeCm(), otraCm = $("#rc-cm").value !== RC.cm0; anota();
-      if (otraCm && !A.papel) { A.ancho = an; if (an && !A.gcm) A.gcm = an > 40 ? 5 : 2; }
-      if (toc) { A.hoja = RC.hoja; A.recorte = RC.hoja === "toda" ? null : { x: (RC.cx - fw / 2) / ow, y: (RC.cy - fh / 2) / oh, w: fw / ow, h: fh / oh }; }
-      closeSheet(); // sin tocar el recorte, la foto se queda donde estaba
-      if (toc) { construyeBase(); A.tr = { x: 0, y: 0, s: 1, r: 0 }; coloca(); rehaceCapa(); }
-      if (otraCm && A.papel && an) A.tr = Object.assign({}, A.tr, { s: topeS(an / BASE.width) }); // sobre la hoja marcada, la medida es el tamaño de la foto
-      pintaPanel(); sucio(); guardaYa(); toast(toc ? (A.recorte ? "Foto recortada con la forma de tu hoja." : "Se usa toda la foto.") : "Medida guardada.", "Deshacer", deshace); break;
-    }
-    case "oh-ok": { const v = ["#oh-a", "#oh-b"].map(k => parseFloat($(k).value.replace(",", "."))); if (!v.every(x => x >= 3 && x <= 200)) { $("#oh-msg").textContent = "Escribe el ancho y el alto, entre 3 y 200 cm."; return; } closeSheet(); ponHoja("otra", v[0], v[1]); break; }
+    case "rc-ok": { const r = aplicaHoja(); if (r === "si") toast("Hoja puesta.", "Deshacer", deshace); break; }
+    case "rc-esq": if (aplicaHoja()) { empiezaEsq(); sub("esq"); cv.focus({ preventScroll: true }); } break;
+    case "set-copia": guardaCopia(); break;
+    case "set-lee": $("#set-lee-f").click(); break;
+    case "vid-borra": { const aj = !!$("#sheet .set"); borraVideo(); if (aj) $("#sheet .sheet-body").innerHTML = vistaAjustes(); else closeSheet(); toast("Imágenes del vídeo borradas."); break; }
     case "of-ok": { const n = $("#of-nombre").value.trim(); if (!OPF || !n) return; OPF.nombre = n; DB.put(OPF.id, OPF); render(); closeSheet(); toast("Nombre guardado."); break; }
     case "of-fija": OPF.fija = !OPF.fija; DB.put(OPF.id, OPF); render(); closeSheet(); toast(OPF.fija ? "Fijada: no se quitará al añadir otras." : "Ya no está fijada."); break;
     case "of-mesa": { const id = OPF.id; closeSheet(); setTimeout(() => abreGuardada(id, true), 200); break; }
@@ -1365,10 +1578,16 @@ $("#sheet").addEventListener("click", e => {
         else m.textContent = `✓ Tienes la última versión (${VERSION}).`; }); break; }
   }
 });
-$("#sheet").addEventListener("input", e => { if (e.target.id === "rc-tam" && RC) { RC.tam = +e.target.value; RC.toc = true; $("#rc-tam-v").textContent = RC.tam + " %"; pintaRecorte(); } else if (e.target.id === "rc-cm" && RC) altoRC(); });
+$("#sheet").addEventListener("input", e => {
+  if (!RC) return; const k = e.target.id;
+  if (k === "rc-tam") { RC.tam = +e.target.value; RC.toc = true; $("#rc-tam-v").textContent = RC.tam + " %"; pintaRecorte(); }
+  else if (k === "rc-cm") { RC.cm = e.target.value; RC.cmToc = true; altoRC(); }
+  else if (k === "oh-a" || k === "oh-b") { $("#oh-msg").textContent = ""; if (leeOtra()) { $("#rc-cm").value = RC.cm; pintaRecorte(); } }
+});
+$("#sheet").addEventListener("change", e => { if (e.target.id === "set-lee-f") { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) leeCopia(f); } });
 // Arrastrar el recuadro del recorte
 let rcArr = null;
-$("#sheet").addEventListener("pointerdown", e => { if (e.target.id !== "rc" || !RC) return; e.preventDefault(); try { e.target.setPointerCapture(e.pointerId); } catch (_) {} rcArr = { x: e.clientX, y: e.clientY, cx: RC.cx, cy: RC.cy }; });
+$("#sheet").addEventListener("pointerdown", e => { if (e.target.id !== "rc" || !RC || !RC.t || !RC.rec) return; e.preventDefault(); try { e.target.setPointerCapture(e.pointerId); } catch (_) {} rcArr = { x: e.clientX, y: e.clientY, cx: RC.cx, cy: RC.cy }; });
 $("#sheet").addEventListener("pointermove", e => { if (!rcArr || !RC) return; RC.toc = true; RC.cx = rcArr.cx + (e.clientX - rcArr.x) / RC.k; RC.cy = rcArr.cy + (e.clientY - rcArr.y) / RC.k; pintaRecorte(); });
 addEventListener("pointerup", () => { rcArr = null; });
 // Foco atrapado dentro de la ventana
@@ -1490,13 +1709,13 @@ addEventListener("pageshow", () => buscarVersion());
 addEventListener("pagehide", guardaYa);
 
 /* ===================== ARRANQUE ===================== */
-$("#c-salir .ic").innerHTML = IC.salir; $("#c-ayuda .ic").innerHTML = IC.ayuda; $("#c-bloq .ic").innerHTML = IC.candado; 
+$("#c-salir .ic").innerHTML = IC.salir; $("#c-ayuda .ic").innerHTML = IC.ayuda; pintaNivel();
 if (/[?&]u=/.test(location.search)) history.replaceState(null, "", location.pathname);
 if (history.state && (history.state.calco || history.state.sheet)) history.replaceState(null, "");
 iniObrero();
 render();
-(function () { const vista = store.get("calco-version", null); store.set("calco-version", VERSION); if (vista && verCmp(VERSION, vista) > 0) setTimeout(() => verNovedades(vista), 600); })();
+(function () { const vista = store.get("calco-version", null); store.set("calco-version", VERSION); if (vista && verCmp(VERSION, vista) > 0) setTimeout(() => { if (!enCalco) verNovedades(vista); }, 600); })();
 if (/[?&]instalar\b/.test(location.search) && !isStandalone()) { history.replaceState(null, "", location.pathname); setTimeout(openInstall, 400); }
-cargaFotos().then(() => { if (!enCalco && $("#sheet").hidden && FOTOS.length) render(); });
+cargaFotos().then(async () => { if (!enCalco && $("#sheet").hidden && FOTOS.length) render(); await cargaVideo(); if (!await sigueDibujando()) faltanMinis(); });
 buscarVersion();
 if (EN_WEB && "serviceWorker" in navigator) { addEventListener("load", () => navigator.serviceWorker.register("sw.js").then(r => r.update()).catch(() => {})); }
